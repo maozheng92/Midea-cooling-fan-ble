@@ -95,6 +95,51 @@ def test_parse_v2_coolbath_status():
     assert state["BATH_DELAY_CLOSE"] == 5
     assert state["BATH_SWING_UD"] is True
     assert state["BATH_SWING_LR"] is True
+    assert state["BATH_SMELL"] is False
+    assert state["SMELL_LEVEL"] == 0
+    assert state["BATH_WIND_FOLLOW"] is False
+    assert state["BATH_WIND_AVOID"] is False
+
+
+def test_parse_v2_smell_follow_and_delay_fields():
+    # flags 0xD0: swing + anion + smell; vent byte 0x42: gear 2, smell level 2; extra 0x0C: follow + avoid
+    payload = "01" + "32" + "01" + "82" + "00" + "19" + "d0" + "01" + "42" + "0a" + "0c"
+    state = protocol.parse_payload_v2(payload)
+    assert state["BATH_SMELL"] is True
+    assert state["SMELL_LEVEL"] == 2
+    assert state["VENT_GEAR"] == 2
+    assert state["BATH_DELAY_CLOSE"] == 0x0A
+    assert state["BATH_WIND_FOLLOW"] is True
+    assert state["BATH_WIND_AVOID"] is True
+    assert state["BATH_SWING_UD"] is False
+    assert state["BATH_SWING_LR"] is False
+
+
+def test_main_package_coolbath_commands_are_defined():
+    expected = {
+        "BATH_DELAY_CLOSE": 14,
+        "BATH_SMELL": 68,
+        "BATH_WIND_FOLLOW": 70,
+        "BATH_WIND_AVOID": 71,
+        "BATH_SWING_LR": 72,
+        "BATH_SWING_UD": 73,
+        "BATH_RADAR": 66,
+        "BATH_SETTING": 74,
+        "BATH_AUTO": 25,
+        "BATH_DRY": 26,
+        "BATH_WIND": 29,
+        "BATH_WARM_SOFT": 5,
+        "BATH_WARM_STRONG": 1,
+        "BATH_WARM_UP": 140,
+        "BATH_TEMPERATURE_ADD": 136,
+        "BATH_TEMPERATURE_SUB": 129,
+        "QUERY": 75,
+        "FACTORY": 19,
+    }
+    for key, value in expected.items():
+        assert CMD[key] == value
+    payload = bytes.fromhex(protocol.general_cmd_string([CMD["BATH_DELAY_CLOSE"]], is_v2=True))
+    assert payload[3] == 14
 
 
 def test_parse_v1_advertisement_type_40():

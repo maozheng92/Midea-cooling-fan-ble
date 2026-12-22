@@ -17,6 +17,13 @@ BUTTONS = (
     ("bright_minus", "亮度-", "BATH_BRIGHT_MINUS"),
     ("strong", "强吹风", "KITCHEN_WIND_STRONG"),
     ("soft", "吹风", "KITCHEN_WIND_SOFT"),
+    ("bath_wind", "吹风模式", "BATH_WIND"),
+    ("delay_close", "延时关", "BATH_DELAY_CLOSE"),
+    ("temp_add", "温度+", "BATH_TEMPERATURE_ADD"),
+    ("temp_sub", "温度-", "BATH_TEMPERATURE_SUB"),
+    ("radar", "雷达", "BATH_RADAR"),
+    ("setting", "设置", "BATH_SETTING"),
+    ("query", "查询状态", "QUERY"),
 )
 
 
