@@ -1,0 +1,345 @@
+"""GATT readiness tests: writes must wait for service discovery."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import types
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+
+class BleakError(Exception):
+    """Stand-in for bleak.exc.BleakError."""
+
+
+def _install_homeassistant_stubs() -> None:
+    if "homeassistant.helpers.update_coordinator" in sys.modules:
+        return
+
+    ha = types.ModuleType("homeassistant")
+    components = types.ModuleType("homeassistant.components")
+    bluetooth = types.ModuleType("homeassistant.components.bluetooth")
+    config_entries = types.ModuleType("homeassistant.config_entries")
+    core = types.ModuleType("homeassistant.core")
+    helpers = types.ModuleType("homeassistant.helpers")
+    update_coordinator = types.ModuleType("homeassistant.helpers.update_coordinator")
+
+    class BluetoothServiceInfoBleak:
+        def __init__(self, manufacturer_data: dict[int, bytes], rssi: int = -50) -> None:
+            self.manufacturer_data = manufacturer_data
+            self.rssi = rssi
+
+    class BluetoothChange:
+        ADVERTISEMENT = "advertisement"
+
+    class BluetoothScanningMode:
+        ACTIVE = "active"
+
+    bluetooth.BluetoothServiceInfoBleak = BluetoothServiceInfoBleak
+    bluetooth.BluetoothChange = BluetoothChange
+    bluetooth.BluetoothScanningMode = BluetoothScanningMode
+    bluetooth.async_register_callback = lambda *args, **kwargs: (lambda: None)
+    bluetooth.async_last_service_info = lambda *args, **kwargs: None
+    bluetooth.async_ble_device_from_address = lambda *args, **kwargs: None
+
+    class ConfigEntry:
+        def __init__(self) -> None:
+            self.entry_id = "test"
+            self.title = "凉霸"
+            self.data = {
+                "address": "AA:BB:CC:DD:EE:FF",
+                "protocol_addr": "7da849700000",
+                "is_v2": True,
+                "device_model": "0",
+                "function_des": "",
+            }
+
+    def callback(func):
+        return func
+
+    class HomeAssistant:
+        pass
+
+    class DataUpdateCoordinator:
+        def __class_getitem__(cls, _item):
+            return cls
+
+        def __init__(self, hass, logger, name=None) -> None:
+            self.hass = hass
+            self.logger = logger
+            self.name = name
+            self.data = None
+
+        def async_set_updated_data(self, data) -> None:
+            self.data = data
+
+        def async_update_listeners(self) -> None:
+            return None
+
+    config_entries.ConfigEntry = ConfigEntry
+    core.HomeAssistant = HomeAssistant
+    core.callback = callback
+    update_coordinator.DataUpdateCoordinator = DataUpdateCoordinator
+
+    sys.modules["homeassistant"] = ha
+    sys.modules["homeassistant.components"] = components
+    sys.modules["homeassistant.components.bluetooth"] = bluetooth
+    sys.modules["homeassistant.config_entries"] = config_entries
+    sys.modules["homeassistant.core"] = core
+    sys.modules["homeassistant.helpers"] = helpers
+    sys.modules["homeassistant.helpers.update_coordinator"] = update_coordinator
+
+
+_install_homeassistant_stubs()
+
+from custom_components.midea_coolbath.coordinator import CoolbathCoordinator  # noqa: E402
+from homeassistant.components.bluetooth import BluetoothServiceInfoBleak  # noqa: E402
+from homeassistant.config_entries import ConfigEntry  # noqa: E402
+
+
+class FakeHass:
+    def __init__(self) -> None:
+        self.tasks: list[asyncio.Task[Any]] = []
+
+    @property
+    def loop(self):
+        return asyncio.get_running_loop()
+
+    def async_create_task(self, coro):
+        task = asyncio.get_running_loop().create_task(coro)
+        self.tasks.append(task)
+        return task
+
+
+class FakeChar:
+    def __init__(self, uuid: str, properties: list[str]) -> None:
+        self.uuid = uuid
+        self.properties = properties
+
+
+class FakeService:
+    def __init__(self, uuid: str, characteristics: list[FakeChar]) -> None:
+        self.uuid = uuid
+        self.characteristics = characteristics
+
+
+class FakeServices:
+    def __init__(self, services: list[FakeService]) -> None:
+        self._services = services
+        self.services = {svc.uuid: svc for svc in services}
+
+    def __iter__(self):
+        return iter(self._services)
+
+    def __bool__(self) -> bool:
+        return bool(self._services)
+
+
+WRITE_UUID = "0000aaab-0000-1000-8000-00805f9b34fb"
+NOTIFY_UUID = "0000aaac-0000-1000-8000-00805f9b34fb"
+READ_UUID = "0000aaad-0000-1000-8000-00805f9b34fb"
+SERVICE_UUID = "0000aaaa-0000-1000-8000-00805f9b34fb"
+
+
+def _discovered_services() -> FakeServices:
+    return FakeServices(
+        [
+            FakeService(
+                SERVICE_UUID,
+                [
+                    FakeChar(NOTIFY_UUID, ["notify"]),
+                    FakeChar(WRITE_UUID, ["write"]),
+                    FakeChar(READ_UUID, ["read"]),
+                ],
+            )
+        ]
+    )
+
+
+class UndiscoveredClient:
+    """Connected bleak client whose services have not been discovered."""
+
+    def __init__(self) -> None:
+        self.is_connected = True
+        self.writes: list[tuple[Any, ...]] = []
+        self.reads: list[str] = []
+        self.notify_started = False
+
+    @property
+    def services(self):
+        raise BleakError("Service Discovery has not been performed yet")
+
+    async def get_services(self):
+        raise BleakError("Service Discovery has not been performed yet")
+
+    async def write_gatt_char(self, uuid, data, response=True):
+        # Match bleak: write_gatt_char resolves the characteristic via client.services.
+        _ = self.services
+        self.writes.append((uuid, data, response))
+
+    async def read_gatt_char(self, uuid):
+        _ = self.services
+        self.reads.append(uuid)
+        return b""
+
+    async def start_notify(self, uuid, _callback):
+        _ = self.services
+        self.notify_started = True
+
+    async def disconnect(self):
+        self.is_connected = False
+
+
+class DiscoveredClient:
+    def __init__(self) -> None:
+        self.is_connected = True
+        self.writes: list[tuple[Any, ...]] = []
+        self.reads: list[str] = []
+        self.notify_started = False
+        self._services = _discovered_services()
+
+    @property
+    def services(self):
+        if not self.is_connected:
+            raise BleakError("Service Discovery has not been performed yet")
+        return self._services
+
+    async def get_services(self):
+        return self.services
+
+    async def write_gatt_char(self, uuid, data, response=True):
+        _ = self.services
+        self.writes.append((uuid, bytes(data), response))
+
+    async def read_gatt_char(self, uuid):
+        _ = self.services
+        self.reads.append(uuid)
+        return b"\x01"
+
+    async def start_notify(self, uuid, _callback):
+        _ = self.services
+        self.notify_started = True
+
+    async def disconnect(self):
+        self.is_connected = False
+
+
+@pytest.fixture
+async def coordinator() -> CoolbathCoordinator:
+    hass = FakeHass()
+    coord = CoolbathCoordinator(hass, ConfigEntry())
+    coord._async_advertise_cmd = AsyncMock()  # type: ignore[method-assign]
+    yield coord
+    pending = [task for task in hass.tasks if not task.done()]
+    for task in pending:
+        task.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_write_before_discovery_does_not_call_write_gatt_char(coordinator: CoolbathCoordinator):
+    client = UndiscoveredClient()
+    coordinator._client = client
+    coordinator.gatt_connected = True
+    coordinator._write_uuid = WRITE_UUID
+    coordinator._notify_uuid = NOTIFY_UUID
+
+    await coordinator.async_send_cmd("BATH_LAMP")
+
+    assert client.writes == []
+    coordinator._async_advertise_cmd.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_read_before_discovery_does_not_call_read_gatt_char(coordinator: CoolbathCoordinator):
+    client = UndiscoveredClient()
+    coordinator._client = client
+    coordinator.gatt_connected = True
+    coordinator._write_uuid = WRITE_UUID
+    coordinator._notify_uuid = NOTIFY_UUID
+    coordinator._read_uuid = READ_UUID
+
+    result = await coordinator._async_gatt_read()
+
+    assert result is None
+    assert client.reads == []
+
+
+@pytest.mark.asyncio
+async def test_try_gatt_does_not_publish_client_before_discovery(
+    coordinator: CoolbathCoordinator, monkeypatch: pytest.MonkeyPatch
+):
+    client = UndiscoveredClient()
+    bluetooth = sys.modules["homeassistant.components.bluetooth"]
+    monkeypatch.setattr(bluetooth, "async_ble_device_from_address", lambda *args, **kwargs: object())
+
+    retry = types.ModuleType("bleak_retry_connector")
+
+    async def establish_connection(*_args, **_kwargs):
+        return client
+
+    retry.establish_connection = establish_connection
+    retry.BleakClientWithServiceCache = object
+    monkeypatch.setitem(sys.modules, "bleak_retry_connector", retry)
+
+    await coordinator._async_try_gatt()
+
+    assert coordinator.gatt_connected is False
+    assert coordinator._client is None
+    assert coordinator._write_uuid is None
+    assert client.writes == []
+    assert client.notify_started is False
+
+
+@pytest.mark.asyncio
+async def test_try_gatt_binds_write_uuid_from_discovered_services(
+    coordinator: CoolbathCoordinator, monkeypatch: pytest.MonkeyPatch
+):
+    client = DiscoveredClient()
+    bluetooth = sys.modules["homeassistant.components.bluetooth"]
+    monkeypatch.setattr(bluetooth, "async_ble_device_from_address", lambda *args, **kwargs: object())
+
+    retry = types.ModuleType("bleak_retry_connector")
+
+    async def establish_connection(*_args, **_kwargs):
+        return client
+
+    retry.establish_connection = establish_connection
+    retry.BleakClientWithServiceCache = object
+    monkeypatch.setitem(sys.modules, "bleak_retry_connector", retry)
+
+    await coordinator._async_try_gatt()
+
+    assert coordinator.gatt_connected is True
+    assert coordinator._client is client
+    assert coordinator._write_uuid == WRITE_UUID
+    assert coordinator._notify_uuid == NOTIFY_UUID
+    assert client.notify_started is True
+
+    await coordinator.async_send_cmd("BATH_LAMP")
+    assert len(client.writes) == 1
+    assert client.writes[0][0] == WRITE_UUID
+    coordinator._async_advertise_cmd.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_advertisement_status_still_updates_when_gatt_is_not_ready(
+    coordinator: CoolbathCoordinator,
+):
+    # bleak manufacturer_data excludes the 2-byte company ID; V2 body starts at 0x81.
+    body = bytes.fromhex("8151117da849700000000132018200195001020503")
+    info = BluetoothServiceInfoBleak({0x06A8: body}, rssi=-40)
+    coordinator._async_on_advertisement(info, "advertisement")
+
+    assert coordinator.data["BATH_LAMP"] is True
+    assert coordinator.data["_rssi"] == -40
+    assert coordinator.available is True
