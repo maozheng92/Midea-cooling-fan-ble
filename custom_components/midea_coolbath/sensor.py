@@ -18,7 +18,6 @@ SENSORS = (
     ("vent_gear", "换气档位", "VENT_GEAR", None, SensorStateClass.MEASUREMENT),
     ("delay", "延时关", "BATH_DELAY_CLOSE", "min", SensorStateClass.MEASUREMENT),
     ("smell_level", "除味档位", "SMELL_LEVEL", None, SensorStateClass.MEASUREMENT),
-    ("temperature", "设定温度", "BATH_TEMPERATURE", UnitOfTemperature.CELSIUS, SensorStateClass.MEASUREMENT),
     ("env_temp", "环境温度", "BATH_TEMPERATURE_ENV", UnitOfTemperature.CELSIUS, SensorStateClass.MEASUREMENT),
     ("rssi", "信号强度", "_rssi", "dBm", SensorStateClass.MEASUREMENT),
 )
