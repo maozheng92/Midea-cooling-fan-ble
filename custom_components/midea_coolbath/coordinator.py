@@ -59,10 +59,13 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._client = None
         self._notify_uuid: str | None = None
         self._write_uuid: str | None = None
+        self._read_uuid: str | None = None
         self._service_uuid: str | None = None
         self._unsub = None
         self._advertiser = BlueZAdvertiser()
         self._cmd_lock = asyncio.Lock()
+        self._gatt_lock = asyncio.Lock()
+        self._gatt_connecting = False
         self.data = {}
 
     async def async_start(self) -> None:
@@ -118,13 +121,14 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         merged["_model"] = parsed.device_model
         merged["_v2"] = parsed.is_v2
         self.async_set_updated_data(merged)
+        if not self.gatt_connected and (self.is_v2 or parsed.connect):
+            self.hass.async_create_task(self._async_try_gatt())
 
     async def async_send_cmd(self, key: str) -> None:
         if key not in CMD:
             raise ValueError(f"Unknown command {key}")
         async with self._cmd_lock:
-            if self.gatt_connected and self._client is not None:
-                await self._async_gatt_write(CMD[key])
+            if await self._async_gatt_write(CMD[key]):
                 return
             await self._async_advertise_cmd(CMD[key])
 
@@ -148,7 +152,160 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.exception("BLE command advertising failed")
             raise
 
+    def _client_is_connected(self, client: Any) -> bool:
+        if client is None:
+            return False
+        connected = getattr(client, "is_connected", True)
+        if callable(connected):
+            connected = connected()
+        return bool(connected)
+
+    def _discovered_services(self, client: Any) -> Any | None:
+        """Return discovered GATT services, or None if the client is not ready."""
+        if not self._client_is_connected(client):
+            return None
+        try:
+            services = client.services
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("GATT services unavailable: %s", err)
+            return None
+        return services or None
+
+    async def _async_ensure_discovered_services(self, client: Any) -> Any | None:
+        """Wait until service discovery has completed on a connected client."""
+        services = self._discovered_services(client)
+        if services is not None:
+            return services
+        if not self._client_is_connected(client):
+            return None
+        getter = getattr(client, "get_services", None)
+        if getter is None:
+            return None
+        try:
+            services = await getter()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("GATT service discovery failed: %s", err)
+            return None
+        return services or self._discovered_services(client)
+
+    def _gatt_characteristics_from_services(self, services: Any) -> dict[str, str | None] | None:
+        """Pick notify/write/read UUIDs from discovered services."""
+        service = None
+        for svc in services:
+            uuid = str(getattr(svc, "uuid", "")).lower()
+            if uuid.startswith(GATT_SERVICE_PREFIX):
+                service = svc
+                break
+        if service is None:
+            service_map = getattr(services, "services", None)
+            if service_map:
+                service = next(iter(service_map.values()))
+            else:
+                try:
+                    service = next(iter(services))
+                except StopIteration:
+                    service = None
+        if service is None:
+            return None
+        notify_char = None
+        write_char = None
+        read_char = None
+        for char in service.characteristics:
+            props = set(char.properties)
+            if notify_char is None and "notify" in props:
+                notify_char = char
+            if write_char is None and "write" in props:
+                write_char = char
+            if read_char is None and "read" in props:
+                read_char = char
+        if notify_char is None or write_char is None:
+            _LOGGER.debug("GATT service missing notify/write characteristic")
+            return None
+        return {
+            "service": service.uuid,
+            "notify": notify_char.uuid,
+            "write": write_char.uuid,
+            "read": read_char.uuid if read_char is not None else None,
+        }
+
+    def _apply_gatt_characteristics(self, chars: dict[str, str | None]) -> None:
+        self._service_uuid = chars["service"]
+        self._notify_uuid = chars["notify"]
+        self._write_uuid = chars["write"]
+        self._read_uuid = chars["read"]
+
+    def _gatt_ready_for_io(self) -> bool:
+        client = self._client
+        if (
+            not self.gatt_connected
+            or client is None
+            or self._write_uuid is None
+            or self._notify_uuid is None
+        ):
+            return False
+        return self._discovered_services(client) is not None
+
+    async def _async_prepare_gatt_io(self) -> bool:
+        """Make sure the current client is connected and discovery has finished."""
+        if self._gatt_ready_for_io():
+            return True
+        if self._gatt_connecting:
+            return False
+        client = self._client
+        if client is None or not self._client_is_connected(client):
+            if self.gatt_connected or client is not None or self._write_uuid is not None:
+                await self._async_disconnect_gatt()
+            return False
+        services = await self._async_ensure_discovered_services(client)
+        chars = self._gatt_characteristics_from_services(services) if services is not None else None
+        if chars is None:
+            await self._async_disconnect_gatt()
+            self.hass.async_create_task(self._async_try_gatt())
+            return False
+        self._apply_gatt_characteristics(chars)
+        self.gatt_connected = True
+        return self._gatt_ready_for_io()
+
+    def _on_gatt_disconnect(self, client: Any) -> None:
+        loop = getattr(self.hass, "loop", None)
+        if loop is None:
+            self._async_mark_gatt_disconnected(client)
+            return
+        loop.call_soon_threadsafe(self._async_mark_gatt_disconnected, client)
+
+    @callback
+    def _async_mark_gatt_disconnected(self, client: Any) -> None:
+        if client is not self._client:
+            return
+        self._clear_gatt_state()
+        self.async_update_listeners()
+        if self.is_v2 or (self.last_adv and self.last_adv.connect):
+            self.hass.async_create_task(self._async_try_gatt())
+
+    def _clear_gatt_state(self) -> None:
+        self._client = None
+        self.gatt_connected = False
+        self._notify_uuid = None
+        self._write_uuid = None
+        self._read_uuid = None
+        self._service_uuid = None
+
     async def _async_try_gatt(self) -> None:
+        if self._gatt_connecting or self._gatt_ready_for_io():
+            return
+        async with self._gatt_lock:
+            if self._gatt_ready_for_io():
+                return
+            self._gatt_connecting = True
+            try:
+                await self._async_connect_gatt()
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("GATT setup failed: %s", err)
+                await self._async_disconnect_gatt()
+            finally:
+                self._gatt_connecting = False
+
+    async def _async_connect_gatt(self) -> None:
         try:
             from bleak_retry_connector import establish_connection, BleakClientWithServiceCache
             from homeassistant.components.bluetooth import async_ble_device_from_address
@@ -163,37 +320,21 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 BleakClientWithServiceCache,
                 device,
                 self.address,
+                disconnected_callback=self._on_gatt_disconnect,
             )
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("GATT connect failed: %s", err)
             return
-        self._client = client
-        self.gatt_connected = True
-        service = None
-        notify_char = None
-        write_char = None
-        for svc in client.services:
-            if svc.uuid.lower().startswith(GATT_SERVICE_PREFIX):
-                service = svc
-                break
-        if service is None and client.services.services:
-            service = next(iter(client.services.services.values()))
-        if service is None:
-            await self._async_disconnect_gatt()
+        if not self._client_is_connected(client):
+            await self._async_close_client(client)
             return
-        self._service_uuid = service.uuid
-        for char in service.characteristics:
-            props = set(char.properties)
-            if notify_char is None and "notify" in props:
-                notify_char = char
-            if write_char is None and "write" in props:
-                write_char = char
-        if notify_char is None or write_char is None:
-            _LOGGER.debug("GATT service missing notify/write characteristic")
-            await self._async_disconnect_gatt()
+        services = await self._async_ensure_discovered_services(client)
+        chars = self._gatt_characteristics_from_services(services) if services is not None else None
+        if chars is None:
+            _LOGGER.debug("GATT service discovery did not yield notify/write characteristics")
+            await self._async_close_client(client)
+            self._clear_gatt_state()
             return
-        self._notify_uuid = notify_char.uuid
-        self._write_uuid = write_char.uuid
 
         def _on_notify(_handle: int, data: bytearray) -> None:
             decrypted = parse_gatt_notify(bytes(data), self.protocol_addr)
@@ -207,30 +348,68 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass.loop.call_soon_threadsafe(self.async_set_updated_data, merged)
 
         try:
-            await client.start_notify(notify_char.uuid, _on_notify)
+            await client.start_notify(chars["notify"], _on_notify)
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("GATT notify failed: %s", err)
-            await self._async_disconnect_gatt()
+            await self._async_close_client(client)
+            self._clear_gatt_state()
             return
+        if not self._client_is_connected(client) or self._discovered_services(client) is None:
+            await self._async_close_client(client)
+            self._clear_gatt_state()
+            return
+        self._apply_gatt_characteristics(chars)
+        self._client = client
+        self.gatt_connected = True
         self.async_update_listeners()
 
-    async def _async_gatt_write(self, opcode: int) -> None:
-        if self._client is None or self._write_uuid is None:
-            await self._async_advertise_cmd(opcode)
-            return
+    async def _async_gatt_write(self, opcode: int) -> bool:
+        """Write a GATT command. Return True only after a completed write."""
+        if not await self._async_prepare_gatt_io():
+            return False
+        client = self._client
+        write_uuid = self._write_uuid
+        if client is None or write_uuid is None or self._discovered_services(client) is None:
+            return False
         payload = general_cmd_string([opcode], is_v2=self.is_v2, is_connected=True)
         frame = build_gatt_frame(payload, self.protocol_addr, random.randint(0, 15))
-        await self._client.write_gatt_char(self._write_uuid, frame, response=True)
+        try:
+            await client.write_gatt_char(write_uuid, frame, response=True)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("GATT write failed: %s", err)
+            await self._async_disconnect_gatt()
+            self.hass.async_create_task(self._async_try_gatt())
+            return False
+        return True
+
+    async def _async_gatt_read(self, uuid: str | None = None) -> bytes | None:
+        """Read a GATT characteristic only after discovery has completed."""
+        if not await self._async_prepare_gatt_io():
+            return None
+        client = self._client
+        read_uuid = uuid or self._read_uuid
+        if client is None or read_uuid is None or self._discovered_services(client) is None:
+            return None
+        try:
+            return bytes(await client.read_gatt_char(read_uuid))
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("GATT read failed: %s", err)
+            await self._async_disconnect_gatt()
+            self.hass.async_create_task(self._async_try_gatt())
+            return None
+
+    async def _async_close_client(self, client: Any) -> None:
+        if client is None:
+            return
+        try:
+            await client.disconnect()
+        except Exception:  # noqa: BLE001
+            pass
 
     async def _async_disconnect_gatt(self) -> None:
         client = self._client
-        self._client = None
-        self.gatt_connected = False
-        if client is not None:
-            try:
-                await client.disconnect()
-            except Exception:  # noqa: BLE001
-                pass
+        self._clear_gatt_state()
+        await self._async_close_client(client)
 
     async def _async_update_data(self) -> dict[str, Any]:
         return self.data or {}
