@@ -1,0 +1,23 @@
+{
+  "config": {
+    "flow_title": "Cooling fan ({name})",
+    "step": {
+      "user": {
+        "title": "Select cooling fan",
+        "description": "Choose a nearby Midea 凉霸 discovered over Bluetooth.",
+        "data": {
+          "address": "Device"
+        }
+      },
+      "confirm": {
+        "title": "Add cooling fan",
+        "description": "Add Bluetooth device {name} ({address})."
+      }
+    },
+    "abort": {
+      "already_configured": "This device is already configured.",
+      "not_coolbath": "This Bluetooth device is not a Midea 凉霸.",
+      "no_devices_found": "No 凉霸 found. Enable Home Assistant Bluetooth and make sure the device is advertising."
+    }
+  }
+}

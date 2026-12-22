@@ -1,0 +1,23 @@
+{
+  "config": {
+    "flow_title": "凉霸 ({name})",
+    "step": {
+      "user": {
+        "title": "选择凉霸",
+        "description": "选择附近通过蓝牙广播发现的美的凉霸。",
+        "data": {
+          "address": "设备"
+        }
+      },
+      "confirm": {
+        "title": "添加凉霸",
+        "description": "将添加蓝牙设备 {name}（{address}）。"
+      }
+    },
+    "abort": {
+      "already_configured": "该设备已添加。",
+      "not_coolbath": "该蓝牙设备不是美的凉霸。",
+      "no_devices_found": "未发现凉霸。请确认 Home Assistant 蓝牙已开启，且设备正在广播。"
+    }
+  }
+}
