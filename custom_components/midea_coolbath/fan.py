@@ -1,0 +1,98 @@
+"""Fan entity for Midea 凉霸."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.fan import FanEntity, FanEntityFeature
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from .const import DOMAIN, PRESET_MODES, PRESET_SOFT, PRESET_STRONG, PRESET_VENT
+from .coordinator import CoolbathCoordinator
+from .entity import CoolbathEntity
+from .protocol import fan_is_on, fan_preset
+
+PRESET_TO_CMD = {
+    PRESET_STRONG: "KITCHEN_WIND_STRONG",
+    PRESET_SOFT: "KITCHEN_WIND_SOFT",
+    PRESET_VENT: "BATH_VENTILATE",
+}
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    coordinator: CoolbathCoordinator = hass.data[DOMAIN][entry.entry_id]
+    async_add_entities([CoolbathFan(coordinator)])
+
+
+class CoolbathFan(CoolbathEntity, FanEntity):
+    """凉霸 fan: 强吹风 / 吹风 / 换气, off sends 待机."""
+
+    _attr_name = "凉霸"
+    _attr_preset_modes = PRESET_MODES
+    _attr_supported_features = (
+        FanEntityFeature.PRESET_MODE
+        | FanEntityFeature.TURN_ON
+        | FanEntityFeature.TURN_OFF
+        | FanEntityFeature.SET_SPEED
+    )
+    _attr_speed_count = 2
+
+    def __init__(self, coordinator: CoolbathCoordinator) -> None:
+        super().__init__(coordinator, "fan")
+
+    @property
+    def is_on(self) -> bool | None:
+        if not self.coordinator.data:
+            return None
+        return fan_is_on(self.coordinator.data)
+
+    @property
+    def preset_mode(self) -> str | None:
+        return fan_preset(self.coordinator.data or {})
+
+    @property
+    def percentage(self) -> int | None:
+        preset = self.preset_mode
+        if preset == PRESET_STRONG:
+            return 100
+        if preset in (PRESET_SOFT, PRESET_VENT):
+            return 50
+        if self.is_on:
+            return 50
+        return 0
+
+    async def async_turn_on(
+        self,
+        percentage: int | None = None,
+        preset_mode: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        if preset_mode:
+            await self.async_set_preset_mode(preset_mode)
+            return
+        if percentage:
+            await self.async_set_percentage(percentage)
+            return
+        await self.coordinator.async_send_cmd("KITCHEN_WIND_SOFT")
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_send_cmd("BATH_ALL_OFF")
+
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        cmd = PRESET_TO_CMD.get(preset_mode)
+        if cmd:
+            await self.coordinator.async_send_cmd(cmd)
+
+    async def async_set_percentage(self, percentage: int) -> None:
+        if percentage <= 0:
+            await self.async_turn_off()
+            return
+        if percentage >= 75:
+            await self.coordinator.async_send_cmd("KITCHEN_WIND_STRONG")
+        else:
+            await self.coordinator.async_send_cmd("KITCHEN_WIND_SOFT")
