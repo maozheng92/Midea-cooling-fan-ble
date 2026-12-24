@@ -31,15 +31,9 @@ async def async_setup_entry(
 
 
 class CoolbathFan(CoolbathEntity, FanEntity):
-    """凉霸 fan: 强吹风 / 弱吹风, optional 换气, off sends 待机."""
+    """凉霸 fan: 强吹风 / 弱吹风, optional 换气 and 摆风, off sends 待机."""
 
     _attr_name = "凉霸"
-    _attr_supported_features = (
-        FanEntityFeature.PRESET_MODE
-        | FanEntityFeature.TURN_ON
-        | FanEntityFeature.TURN_OFF
-        | FanEntityFeature.SET_SPEED
-    )
     _attr_speed_count = 2
 
     def __init__(self, coordinator: CoolbathCoordinator) -> None:
@@ -48,6 +42,16 @@ class CoolbathFan(CoolbathEntity, FanEntity):
         if has_capability(coordinator.capabilities, "vent"):
             presets.append(PRESET_VENT)
         self._attr_preset_modes = presets
+        self._supports_swing = has_capability(coordinator.capabilities, "swing")
+        features = (
+            FanEntityFeature.PRESET_MODE
+            | FanEntityFeature.TURN_ON
+            | FanEntityFeature.TURN_OFF
+            | FanEntityFeature.SET_SPEED
+        )
+        if self._supports_swing:
+            features |= FanEntityFeature.OSCILLATE
+        self._attr_supported_features = features
 
     @property
     def is_on(self) -> bool | None:
@@ -70,6 +74,15 @@ class CoolbathFan(CoolbathEntity, FanEntity):
             return 50
         return 0
 
+    @property
+    def oscillating(self) -> bool | None:
+        if not self._supports_swing:
+            return None
+        data = self.coordinator.data or {}
+        if "BATH_SWING" not in data:
+            return None
+        return bool(data.get("BATH_SWING"))
+
     async def async_turn_on(
         self,
         percentage: int | None = None,
@@ -78,11 +91,13 @@ class CoolbathFan(CoolbathEntity, FanEntity):
     ) -> None:
         if preset_mode:
             await self.async_set_preset_mode(preset_mode)
-            return
-        if percentage:
+        elif percentage:
             await self.async_set_percentage(percentage)
-            return
-        await self.coordinator.async_send_cmd("KITCHEN_WIND_SOFT")
+        else:
+            await self.coordinator.async_send_cmd("KITCHEN_WIND_SOFT")
+        oscillating = kwargs.get("oscillating")
+        if oscillating is not None:
+            await self.async_oscillate(bool(oscillating))
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.async_send_cmd("BATH_ALL_OFF")
@@ -102,3 +117,12 @@ class CoolbathFan(CoolbathEntity, FanEntity):
             await self.coordinator.async_send_cmd("KITCHEN_WIND_STRONG")
         else:
             await self.coordinator.async_send_cmd("KITCHEN_WIND_SOFT")
+
+    async def async_oscillate(self, oscillating: bool) -> None:
+        if not self._supports_swing:
+            return
+        current = self.oscillating
+        if oscillating and current is not True:
+            await self.coordinator.async_send_cmd("BATH_SWING")
+        elif not oscillating and current is not False:
+            await self.coordinator.async_send_cmd("BATH_SWING")

@@ -34,9 +34,9 @@ Copy `custom_components/midea_coolbath` into your Home Assistant `custom_compone
 
 | 实体 | 何时创建 |
 | --- | --- |
-| `fan.凉霸` | 始终。预设为强吹风、弱吹风；有换气能力时再加换气。关闭发送待机 |
+| `fan.凉霸` | 始终。预设为强吹风、弱吹风；有换气能力时再加换气。有摆风能力时暴露 oscillating（摆风），状态来自 `BATH_SWING`，切换发送 `BATH_SWING`。关闭发送待机 |
 | `light.照明` | 始终。仅 V1 `07`/`e7` 带亮度 |
-| `switch.摆风` / `夜灯` / `负离子` / `换气` / `除味` | 对应能力位为真 |
+| `switch.夜灯` / `负离子` / `换气` / `除味` | 对应能力位为真 |
 | `button.待机` / `强吹风` / `弱吹风` | 始终 |
 | `button.亮度+` / `亮度-` | 仅 V1 `07`/`e7` |
 | `sensor.吹风档位` / `信号强度` | 始终，状态回读 |

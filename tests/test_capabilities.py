@@ -29,7 +29,9 @@ def test_v1_model_03_has_vent_and_swing_without_night():
     assert support["smell"] is False
     keys = capabilities.entity_keys(support, brightness=False)
     assert keys["fan_presets"] == ("强吹风", "弱吹风", "换气")
-    assert keys["switches"] == ("swing", "vent")
+    assert keys["fan_features"] == ("oscillate",)
+    assert keys["switches"] == ("vent",)
+    assert "swing" not in keys["switches"]
     assert "night" not in keys["switches"]
     assert "anion" not in keys["switches"]
     assert "smell" not in keys["switches"]
@@ -45,7 +47,9 @@ def test_v1_model_63_adds_night_and_anion():
     assert support["anion"] is True
     assert support["smell"] is False
     keys = capabilities.entity_keys(support, brightness=False)
-    assert keys["switches"] == ("swing", "night", "anion", "vent")
+    assert keys["fan_features"] == ("oscillate",)
+    assert keys["switches"] == ("night", "anion", "vent")
+    assert "swing" not in keys["switches"]
     assert "smell" not in keys["switches"]
 
 
@@ -80,7 +84,9 @@ def test_v2_function_des_can_hide_vent_and_show_night():
     assert support.get("smell") is False
     keys = capabilities.entity_keys(support, brightness=False)
     assert keys["fan_presets"] == ("强吹风", "弱吹风")
-    assert keys["switches"] == ("swing", "night")
+    assert keys["fan_features"] == ("oscillate",)
+    assert keys["switches"] == ("night",)
+    assert "swing" not in keys["switches"]
     assert "vent" not in keys["switches"]
     assert capabilities.brightness_supported("0", True, "2200") is False
 
@@ -95,8 +101,10 @@ def test_v2_function_des_full_byte0_and_smell():
     assert support["anion"] is True
     assert support["smell"] is True
     keys = capabilities.entity_keys(support)
+    assert keys["fan_features"] == ("oscillate",)
     assert "vent" in keys["switches"]
     assert "smell" in keys["switches"]
+    assert "swing" not in keys["switches"]
 
 
 def test_unknown_empty_model_and_function_des_does_not_guess():
@@ -104,6 +112,7 @@ def test_unknown_empty_model_and_function_des_does_not_guess():
     assert support == {}
     keys = capabilities.entity_keys(support)
     assert keys["fan_presets"] == ("强吹风", "弱吹风")
+    assert keys["fan_features"] == ()
     assert keys["switches"] == ()
     assert keys["buttons"] == ("standby", "strong", "soft")
     assert "env_temp" not in keys["sensors"]
@@ -118,6 +127,7 @@ def test_v2_empty_function_des_uses_model_zero_bits_not_a_product_name():
     assert support["night"] is False
     assert support["anion"] is False
     keys = capabilities.entity_keys(support)
+    assert keys["fan_features"] == ()
     assert "vent" in keys["switches"]
     assert "night" not in keys["switches"]
     assert "swing" not in keys["switches"]

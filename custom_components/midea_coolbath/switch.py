@@ -15,7 +15,6 @@ from .coordinator import CoolbathCoordinator
 from .entity import CoolbathEntity
 
 SWITCHES = (
-    ("swing", "摆风", "BATH_SWING", "BATH_SWING", "swing"),
     ("night", "夜灯", "BATH_NIGHT_LAMP", "BATH_NIGHT_LAMP", "night"),
     ("anion", "负离子", "BATH_ANION", "BATH_ANION", "anion"),
     ("vent", "换气", "BATH_VENTILATE", "BATH_VENTILATE", "vent"),
