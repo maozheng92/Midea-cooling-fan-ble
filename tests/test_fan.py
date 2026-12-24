@@ -147,6 +147,7 @@ _install_homeassistant_stubs()
 
 from custom_components.midea_coolbath.button import BUTTONS  # noqa: E402
 from custom_components.midea_coolbath.fan import CoolbathFan  # noqa: E402
+from custom_components.midea_coolbath.protocol import parse_payload_v2  # noqa: E402
 from custom_components.midea_coolbath.switch import SWITCHES, async_setup_entry as setup_switches  # noqa: E402
 from homeassistant.components.fan import FanEntityFeature  # noqa: E402
 
@@ -243,6 +244,15 @@ def test_fan_oscillating_follows_bath_swing_status():
     assert fan.oscillating is False
     del coordinator.data["BATH_SWING"]
     assert fan.oscillating is None
+
+
+def test_fan_oscillating_follows_parsed_v2_status_payload():
+    coordinator = FakeCoordinator(function_des="2200", device_model="0")
+    fan = CoolbathFan(coordinator)
+    coordinator.data = parse_payload_v2("0132018200195001020503")
+    assert fan.oscillating is True
+    coordinator.data = parse_payload_v2("0132018200194001020503")
+    assert fan.oscillating is False
 
 
 @pytest.mark.asyncio

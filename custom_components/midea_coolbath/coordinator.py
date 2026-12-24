@@ -349,7 +349,17 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             decrypted = parse_gatt_notify(bytes(data), self.protocol_addr)
             if not decrypted:
                 return
-            state = parse_gatt_status(decrypted, self.last_adv)
+            function_des = self.function_des
+            is_v2 = self.is_v2
+            if self.last_adv is not None:
+                function_des = self.last_adv.function_des or function_des
+                is_v2 = self.last_adv.is_v2 or is_v2
+            state = parse_gatt_status(
+                decrypted,
+                self.last_adv,
+                is_v2=is_v2,
+                function_des=function_des,
+            )
             if not state:
                 return
             merged = dict(self.data or {})

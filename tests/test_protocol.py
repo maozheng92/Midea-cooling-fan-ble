@@ -243,3 +243,28 @@ def test_parse_v2_advertisement_coolbath():
     assert parsed.device_model == "0"
     assert parsed.state["BATH_LAMP"] is True
     assert parsed.state["KITCHEN_WIND_SOFT"] is True
+    assert parsed.state["BATH_SWING"] is True
+    swing_off = protocol.parse_advertisement(
+        0x06A8, bytes.fromhex("815111" + ADDR + "00" + "0132018200194001020503")
+    )
+    assert swing_off is not None
+    assert swing_off.state["BATH_SWING"] is False
+    assert protocol.swing_is_on(swing_off.state) is False
+
+
+def test_gatt_status_reads_bath_swing_without_prior_advertisement():
+    # V2 QUERY notify is functionDes + compact status. Parsing that frame as V1
+    # reads BATH_SWING from the gear byte, so swing stays false.
+    payload_on = "0132018200195001020503"
+    payload_off = "0132018200194001020503"
+    state_on = protocol.parse_gatt_status(
+        "22" + payload_on, None, is_v2=True, function_des="22"
+    )
+    state_off = protocol.parse_gatt_status(
+        "22" + payload_off, None, is_v2=True, function_des="22"
+    )
+    assert state_on["BATH_SWING"] is True
+    assert state_off["BATH_SWING"] is False
+    assert protocol.swing_is_on(state_on) is True
+    misparsed = protocol.parse_gatt_status("22" + payload_on, None)
+    assert misparsed["BATH_SWING"] is False

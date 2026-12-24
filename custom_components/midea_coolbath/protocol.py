@@ -371,25 +371,42 @@ def parse_manufacturer_map(manufacturer_data: dict[int, bytes]) -> CoolbathAdver
     return None
 
 
-def parse_gatt_status(decrypted_hex: str, parsed_adv: CoolbathAdvertisement | None) -> dict[str, Any]:
-    """Best-effort GATT status parse.
+def _function_des_codes(function_des: str) -> list[int]:
+    hexstr = function_des or ""
+    return [int(hexstr[i : i + 2], 16) for i in range(0, len(hexstr) - 1, 2)]
 
-    The cool-bath page that slices notify payloads lives in subpackage
-    package-remoter, which is not inside this __APP__.wxapkg. Advertisement
-    parsing is complete; GATT notify slicing follows remoterProtocol helpers.
+
+def parse_gatt_status(
+    decrypted_hex: str,
+    parsed_adv: CoolbathAdvertisement | None = None,
+    *,
+    is_v2: bool = False,
+    function_des: str = "",
+) -> dict[str, Any]:
+    """Parse a decrypted cool-bath GATT notify the same way as the control page.
+
+    ``package-remoter/cool-bath`` ``receiveBluetoothData``:
+    - non-empty ``functionDes``: drop that hex prefix and ``parsePayloadV2``
+    - empty ``functionDes``: drop the first payload byte and ``parsePayload``
+
+    V2 QUERY replies can arrive before the next advertisement is stored. Falling
+    back to the V1 layout reads ``BATH_SWING`` from the gear byte, so swing stays
+    off. Callers should pass the configured ``is_v2`` / ``functionDes`` when the
+    last advertisement is missing.
     """
     if not decrypted_hex:
         return {}
-    if parsed_adv and parsed_adv.is_v2:
-        skip = len(parsed_adv.function_des)
+    function_des = function_des or (parsed_adv.function_des if parsed_adv else "")
+    is_v2 = bool(
+        function_des
+        or is_v2
+        or (parsed_adv.is_v2 if parsed_adv else False)
+    )
+    if is_v2:
+        skip = len(function_des)
         body = decrypted_hex[skip:] if skip and len(decrypted_hex) > skip else decrypted_hex
-        packet_has_type = False
-        if parsed_adv.function_des:
-            codes = [
-                int(parsed_adv.function_des[i : i + 2], 16)
-                for i in range(0, len(parsed_adv.function_des), 2)
-            ]
-            packet_has_type = len(codes) >= 2 and bool(codes[1] & 0x08)
+        codes = _function_des_codes(function_des)
+        packet_has_type = len(codes) >= 2 and bool(codes[1] & 0x08)
         state = parse_payload_v2(body, packet_has_type)
         if state:
             return state
@@ -475,3 +492,14 @@ def fan_preset(state: dict[str, Any]) -> str | None:
     if state.get("BATH_VENTILATE"):
         return "换气"
     return None
+
+
+def swing_is_on(state: dict[str, Any]) -> bool | None:
+    """Return cool-bath 摆风 from ``BATH_SWING``.
+
+    The control page sets the swing button from ``devStatus.BATH_SWING`` after
+    advertisement or GATT status is parsed. Missing status stays unknown.
+    """
+    if "BATH_SWING" not in state:
+        return None
+    return bool(state.get("BATH_SWING"))

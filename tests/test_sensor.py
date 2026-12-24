@@ -31,6 +31,7 @@ def _install_homeassistant_stubs() -> None:
     core = _ensure_module("homeassistant.core")
     helpers = _ensure_module("homeassistant.helpers")
     device_registry = _ensure_module("homeassistant.helpers.device_registry")
+    entity_registry = _ensure_module("homeassistant.helpers.entity_registry")
     entity_platform = _ensure_module("homeassistant.helpers.entity_platform")
     update_coordinator = _ensure_module("homeassistant.helpers.update_coordinator")
 
@@ -120,8 +121,27 @@ def _install_homeassistant_stubs() -> None:
     entity_platform.AddEntitiesCallback = object
     update_coordinator.CoordinatorEntity = CoordinatorEntity
 
+    class FakeEntityRegistry:
+        def __init__(self) -> None:
+            self.entities: dict[tuple[str, str, str], str] = {}
+            self.removed: list[str] = []
+
+        def async_get_entity_id(self, domain: str, platform: str, unique_id: str):
+            return self.entities.get((domain, platform, unique_id))
+
+        def async_remove(self, entity_id: str) -> None:
+            self.removed.append(entity_id)
+            for key, value in list(self.entities.items()):
+                if value == entity_id:
+                    del self.entities[key]
+
+    registry = FakeEntityRegistry()
+    entity_registry.async_get = lambda _hass: registry
+    helpers.entity_registry = entity_registry
+
     ha.components = components
     ha.const = const
+    ha.helpers = helpers
     components.sensor = sensor
     components.bluetooth = bluetooth
     helpers.device_registry = device_registry
@@ -132,18 +152,38 @@ def _install_homeassistant_stubs() -> None:
 _install_homeassistant_stubs()
 
 from custom_components.midea_coolbath.protocol import parse_payload_v1, parse_payload_v2  # noqa: E402
-from custom_components.midea_coolbath.sensor import CoolbathSensor  # noqa: E402
+from custom_components.midea_coolbath.sensor import CoolbathSensor, async_setup_entry  # noqa: E402
 from homeassistant.components.sensor import SensorStateClass  # noqa: E402
+import pytest  # noqa: E402
 
 
 class FakeCoordinator:
-    def __init__(self, data: dict | None = None) -> None:
+    def __init__(
+        self,
+        data: dict | None = None,
+        *,
+        function_des: str = "",
+        device_model: str = "0",
+    ) -> None:
         self.address = "AA:BB:CC:DD:EE:FF"
-        self.device_model = "0"
-        self.is_v2 = True
+        self.function_des = function_des
+        self.device_model = device_model
+        self.is_v2 = bool(function_des) or device_model == "0"
         self.data = data if data is not None else {}
         self.available = True
         self.entry = types.SimpleNamespace(title="凉霸")
+
+    @property
+    def capabilities(self) -> dict[str, bool]:
+        from custom_components.midea_coolbath.capabilities import get_fun_support
+
+        return get_fun_support(self.function_des, self.device_model)
+
+    @property
+    def supports_brightness(self) -> bool:
+        from custom_components.midea_coolbath.capabilities import brightness_supported
+
+        return brightness_supported(self.device_model, self.is_v2, self.function_des)
 
 
 def _blow_sensor(data: dict) -> CoolbathSensor:
@@ -176,3 +216,45 @@ def test_blow_gear_sensor_reports_strong_and_soft_when_gear_byte_is_zero():
     assert _blow_sensor(v2_strong).native_value == 2
     assert _blow_sensor(v2_soft).native_value == 1
     assert _blow_sensor(v2_off).native_value == 0
+
+
+async def _sensor_names(coordinator: FakeCoordinator, hass=None) -> list[str]:
+    if hass is None:
+        hass = types.SimpleNamespace()
+    hass.data = {"midea_coolbath": {"test": coordinator}}
+    entry = types.SimpleNamespace(entry_id="test")
+    added: list[CoolbathSensor] = []
+    await async_setup_entry(hass, entry, added.extend)
+    return [entity._attr_name for entity in added]
+
+
+@pytest.mark.asyncio
+async def test_env_temp_sensor_is_not_created_for_cool_bath_devices():
+    # The cool-bath page never draws temperature, including B3P-like V2
+    # functionDes values where getFunSupport still sets temperature true.
+    for coordinator in (
+        FakeCoordinator(function_des="2200", device_model="0"),
+        FakeCoordinator(function_des="22", device_model="0"),
+        FakeCoordinator(function_des="", device_model="03"),
+        FakeCoordinator(function_des="", device_model="e7"),
+        FakeCoordinator(function_des="", device_model="0"),
+        FakeCoordinator(function_des="", device_model=""),
+    ):
+        names = await _sensor_names(coordinator)
+        assert "环境温度" not in names
+        assert "吹风档位" in names
+
+
+@pytest.mark.asyncio
+async def test_setup_removes_leftover_env_temp_entity():
+    from homeassistant.helpers import entity_registry as er
+
+    coordinator = FakeCoordinator(function_des="22", device_model="0")
+    hass = types.SimpleNamespace(data={"midea_coolbath": {"test": coordinator}})
+    registry = er.async_get(hass)
+    registry.entities[("sensor", "midea_coolbath", f"{coordinator.address}_env_temp")] = (
+        "sensor.env_temp"
+    )
+    names = await _sensor_names(coordinator, hass)
+    assert "环境温度" not in names
+    assert registry.removed == ["sensor.env_temp"]

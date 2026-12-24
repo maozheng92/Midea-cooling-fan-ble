@@ -12,7 +12,7 @@ from .capabilities import has_capability
 from .const import DOMAIN, PRESET_SOFT, PRESET_STRONG, PRESET_VENT
 from .coordinator import CoolbathCoordinator
 from .entity import CoolbathEntity
-from .protocol import fan_is_on, fan_preset
+from .protocol import fan_is_on, fan_preset, swing_is_on
 
 PRESET_TO_CMD = {
     PRESET_VENT: "BATH_VENTILATE",
@@ -80,10 +80,7 @@ class CoolbathFan(CoolbathEntity, FanEntity):
     def oscillating(self) -> bool | None:
         if not self._supports_swing:
             return None
-        data = self.coordinator.data or {}
-        if "BATH_SWING" not in data:
-            return None
-        return bool(data.get("BATH_SWING"))
+        return swing_is_on(self.coordinator.data or {})
 
     async def async_turn_on(
         self,
