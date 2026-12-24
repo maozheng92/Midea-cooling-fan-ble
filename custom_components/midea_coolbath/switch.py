@@ -9,7 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .capabilities import has_capability
+from .capabilities import has_capability, night_folded_into_light
 from .const import DOMAIN
 from .coordinator import CoolbathCoordinator
 from .entity import CoolbathEntity
@@ -29,10 +29,11 @@ async def async_setup_entry(
 ) -> None:
     coordinator: CoolbathCoordinator = hass.data[DOMAIN][entry.entry_id]
     support = coordinator.capabilities
+    fold_night = night_folded_into_light(support, brightness=coordinator.supports_brightness)
     entities: list[SwitchEntity] = [
         CoolbathSwitch(coordinator, key, name, state_key, cmd)
         for key, name, state_key, cmd, capability in SWITCHES
-        if has_capability(support, capability)
+        if has_capability(support, capability) and not (capability == "night" and fold_night)
     ]
     async_add_entities(entities)
 

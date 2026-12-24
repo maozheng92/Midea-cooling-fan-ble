@@ -89,6 +89,16 @@ def brightness_supported(device_model: str, is_v2: bool, function_des: str = "")
     return (device_model or "").lower() in BRIGHTNESS_MODELS
 
 
+def night_folded_into_light(support: dict[str, bool], *, brightness: bool = False) -> bool:
+    """Fold 夜灯 into 照明 as two levels unless V1 07/e7 already use real brightness.
+
+    V1 e7 has both a night-lamp bit and joystick brightness plus/minus. Mapping
+    Home Assistant brightness to night versus main lamp would drop BATH_BRIGHT
+    and the relative step commands, so that model keeps the separate 夜灯 switch.
+    """
+    return has_capability(support, "night") and not brightness
+
+
 def entity_keys(support: dict[str, bool], *, brightness: bool = False) -> dict[str, tuple[str, ...]]:
     """Return the integration entities created for one capability set."""
     fan_presets: list[str] = []
@@ -98,7 +108,9 @@ def entity_keys(support: dict[str, bool], *, brightness: bool = False) -> dict[s
     buttons = ["standby", "strong", "soft"]
     if has_capability(support, "swing"):
         fan_features.append("oscillate")
-    if has_capability(support, "night"):
+    if has_capability(support, "night") and not night_folded_into_light(
+        support, brightness=brightness
+    ):
         switches.append("night")
     if has_capability(support, "anion"):
         switches.append("anion")
