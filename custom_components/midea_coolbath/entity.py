@@ -5,7 +5,7 @@ from __future__ import annotations
 from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DEFAULT_NAME, DOMAIN, MANUFACTURER
+from .const import DOMAIN, MANUFACTURER, device_model_display, device_registry_name
 from .coordinator import CoolbathCoordinator
 
 
@@ -21,13 +21,16 @@ class CoolbathEntity(CoordinatorEntity[CoolbathCoordinator]):
 
     @property
     def device_info(self) -> DeviceInfo:
-        model = self.coordinator.device_model or ("v2" if self.coordinator.is_v2 else "ble")
         return DeviceInfo(
             identifiers={(DOMAIN, self.coordinator.address)},
             connections={(CONNECTION_BLUETOOTH, self.coordinator.address)},
             manufacturer=MANUFACTURER,
-            model=f"凉霸 {model}",
-            name=self.coordinator.entry.title or DEFAULT_NAME,
+            model=device_model_display(self.coordinator.device_model, self.coordinator.is_v2),
+            name=device_registry_name(
+                self.coordinator.entry.title,
+                self.coordinator.device_model,
+                self.coordinator.is_v2,
+            ),
         )
 
     @property

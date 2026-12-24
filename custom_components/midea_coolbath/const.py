@@ -3,10 +3,46 @@
 DOMAIN = "midea_coolbath"
 MANUFACTURER = "美的"
 DEFAULT_NAME = "凉霸"
+# V2 advertisements do not carry a product model byte. The mini program and
+# protocol store the placeholder "0". This integration's V2 devices are shown
+# as 凉霸 B3P; that string is a display name, not a protocol mapping.
+V2_PLACEHOLDER_MODEL = "0"
+V2_DISPLAY_NAME = "凉霸 B3P"
 CONF_PROTOCOL_ADDR = "protocol_addr"
 CONF_IS_V2 = "is_v2"
 CONF_DEVICE_MODEL = "device_model"
 CONF_FUNCTION_DES = "function_des"
+
+
+def is_v2_placeholder_model(device_model: str) -> bool:
+    """Return True when the protocol model is the V2 placeholder "0"."""
+    return (device_model or "").strip() == V2_PLACEHOLDER_MODEL
+
+
+def default_device_name(device_model: str = "", is_v2: bool = False) -> str:
+    """Default Home Assistant device name for this 凉霸."""
+    if is_v2_placeholder_model(device_model) or (is_v2 and not (device_model or "").strip()):
+        return V2_DISPLAY_NAME
+    return DEFAULT_NAME
+
+
+def device_model_display(device_model: str = "", is_v2: bool = False) -> str:
+    """Device-info model string. Hide the V2 placeholder "0"."""
+    model = (device_model or "").strip()
+    if is_v2_placeholder_model(model) or (is_v2 and not model):
+        return V2_DISPLAY_NAME
+    if not model:
+        model = "ble"
+    return f"{DEFAULT_NAME} {model}"
+
+
+def device_registry_name(title: str | None, device_model: str = "", is_v2: bool = False) -> str:
+    """Keep a user-chosen title; replace the old default 凉霸 on V2 devices."""
+    default = default_device_name(device_model, is_v2)
+    if not title or title == DEFAULT_NAME:
+        return default
+    return title
+
 
 PLATFORMS = ["fan", "light", "switch", "sensor", "binary_sensor", "button"]
 

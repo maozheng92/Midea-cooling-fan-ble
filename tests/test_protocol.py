@@ -179,5 +179,6 @@ def test_parse_v2_advertisement_coolbath():
     assert parsed.is_v2 is True
     assert parsed.device_type == "40"
     assert parsed.addr == ADDR
+    assert parsed.device_model == "0"
     assert parsed.state["BATH_LAMP"] is True
     assert parsed.state["KITCHEN_WIND_SOFT"] is True

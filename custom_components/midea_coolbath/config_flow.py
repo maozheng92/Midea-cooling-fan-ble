@@ -20,6 +20,7 @@ from .const import (
     CONF_PROTOCOL_ADDR,
     DEFAULT_NAME,
     DOMAIN,
+    default_device_name,
 )
 from .protocol import parse_manufacturer_map
 
@@ -44,7 +45,9 @@ class MideaCoolbathConfigFlow(ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
         self._discovery = discovery_info
         self._parsed = parsed
-        self.context["title_placeholders"] = {"name": DEFAULT_NAME}
+        self.context["title_placeholders"] = {
+            "name": default_device_name(parsed.device_model, parsed.is_v2)
+        }
         return await self.async_step_confirm()
 
     async def async_step_confirm(
@@ -52,10 +55,16 @@ class MideaCoolbathConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         if user_input is not None and self._discovery is not None and self._parsed is not None:
             return self._create_entry(self._discovery, self._parsed)
+        parsed = self._parsed
+        name = (
+            default_device_name(parsed.device_model, parsed.is_v2)
+            if parsed is not None
+            else DEFAULT_NAME
+        )
         return self.async_show_form(
             step_id="confirm",
             description_placeholders={
-                "name": DEFAULT_NAME,
+                "name": name,
                 "address": self._discovery.address if self._discovery else "",
             },
         )
@@ -93,10 +102,14 @@ class MideaCoolbathConfigFlow(ConfigFlow, domain=DOMAIN):
         if not self._discovered:
             return self.async_abort(reason="no_devices_found")
 
-        options = {
-            address: f"{DEFAULT_NAME} ({address})"
-            for address in self._discovered
-        }
+        options = {}
+        for address, discovery in self._discovered.items():
+            parsed = parse_manufacturer_map(discovery.manufacturer_data)
+            name = default_device_name(
+                parsed.device_model if parsed else "",
+                parsed.is_v2 if parsed else False,
+            )
+            options[address] = f"{name} ({address})"
         return self.async_show_form(
             step_id="user",
             data_schema=vol.Schema({vol.Required(CONF_ADDRESS): vol.In(options)}),
@@ -104,7 +117,7 @@ class MideaCoolbathConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def _create_entry(self, discovery: BluetoothServiceInfoBleak, parsed: Any) -> ConfigFlowResult:
         return self.async_create_entry(
-            title=DEFAULT_NAME,
+            title=default_device_name(parsed.device_model, parsed.is_v2),
             data={
                 CONF_ADDRESS: discovery.address,
                 CONF_PROTOCOL_ADDR: parsed.addr,
