@@ -433,6 +433,29 @@ def env_temperature_celsius(state: dict[str, Any]) -> int | None:
     return decode_temperature_byte(state.get("BATH_TEMPERATURE"))
 
 
+# 凉霸 吹风档位: cool-bath uses strong/weak status bits, not BLOW_GEAR.
+BLOW_LEVEL_OFF = 0
+BLOW_LEVEL_SOFT = 1
+BLOW_LEVEL_STRONG = 2
+
+
+def blow_level(state: dict[str, Any]) -> int | None:
+    """Return 凉霸 wind level from the mini program strong/weak status bits.
+
+    ``package-remoter/cool-bath`` lights 强吹风 from ``KITCHEN_WIND_STRONG``
+    (mode bit 2) and 弱吹风 from ``KITCHEN_WIND_SOFT`` (mode bit 7). It never
+    reads ``BLOW_GEAR``, which is the bath-heater numeric gear and stays 0 on
+    this two-speed fan. 0 means wind is off.
+    """
+    if "KITCHEN_WIND_STRONG" not in state and "KITCHEN_WIND_SOFT" not in state:
+        return None
+    if state.get("KITCHEN_WIND_STRONG"):
+        return BLOW_LEVEL_STRONG
+    if state.get("KITCHEN_WIND_SOFT"):
+        return BLOW_LEVEL_SOFT
+    return BLOW_LEVEL_OFF
+
+
 def fan_is_on(state: dict[str, Any]) -> bool:
     return bool(
         state.get("KITCHEN_WIND_STRONG")
