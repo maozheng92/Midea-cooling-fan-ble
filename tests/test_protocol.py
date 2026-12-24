@@ -172,6 +172,34 @@ def test_env_temperature_signed_byte_and_missing():
     ) is None
 
 
+def test_blow_level_uses_strong_and_soft_bits_when_blow_gear_is_zero():
+    # User report: 吹风档位 stayed 0 in both 强吹风 and 弱吹风.
+    # cool-bath reads KITCHEN_WIND_STRONG (mode bit 2) and KITCHEN_WIND_SOFT
+    # (mode bit 7). BLOW_GEAR is the bath numeric gear and can stay 0.
+    v1_strong = protocol.parse_payload_v1("0001280004001a100000")
+    v1_soft = protocol.parse_payload_v1("0001280080001a100000")
+    v1_off = protocol.parse_payload_v1("0001280000001a100000")
+    assert v1_strong["BLOW_GEAR"] == 0
+    assert v1_soft["BLOW_GEAR"] == 0
+    assert v1_strong["KITCHEN_WIND_STRONG"] is True
+    assert v1_soft["KITCHEN_WIND_SOFT"] is True
+    assert protocol.blow_level(v1_strong) == 2
+    assert protocol.blow_level(v1_soft) == 1
+    assert protocol.blow_level(v1_off) == 0
+
+    v2_strong = protocol.parse_payload_v2("013201040010195000020503")
+    v2_soft = protocol.parse_payload_v2("013201800010195000020503")
+    v2_off = protocol.parse_payload_v2("013201000010195000020503")
+    assert v2_strong["BLOW_GEAR"] == 0
+    assert v2_soft["BLOW_GEAR"] == 0
+    assert v2_strong["KITCHEN_WIND_STRONG"] is True
+    assert v2_soft["KITCHEN_WIND_SOFT"] is True
+    assert protocol.blow_level(v2_strong) == 2
+    assert protocol.blow_level(v2_soft) == 1
+    assert protocol.blow_level(v2_off) == 0
+    assert protocol.blow_level({}) is None
+
+
 def test_parse_v2_advertisement_coolbath():
     body = bytes.fromhex("815111" + ADDR + "00" + "0132018200195001020503")
     parsed = protocol.parse_advertisement(0x06A8, body)
