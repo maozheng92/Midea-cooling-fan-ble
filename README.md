@@ -1,4 +1,4 @@
-# 美的凉霸 Home Assistant 集成
+# Midea Lighting ble
 
 这是美的照明 HOMLUX 小程序中 **凉霸** 的 Home Assistant 自定义集成。设备通过 **蓝牙** 通信，状态来自设备广播或 GATT 通知，而不是只做乐观开关。
 
@@ -9,7 +9,7 @@ This is a custom Home Assistant integration for the Midea 凉霸 (cooling fan) c
 1. 把 `custom_components/midea_coolbath` 复制到 Home Assistant 配置目录的 `custom_components/`。
 2. 确认主机或蓝牙代理已启用 Bluetooth。
 3. 重启 Home Assistant。
-4. 在 **设置 → 设备与服务 → 添加集成** 中选择 **Midea Cool Bath**，或等待蓝牙自动发现。
+4. 在 **设置 → 设备与服务 → 添加集成** 中选择 **Midea Lighting ble**，或等待蓝牙自动发现。
 
 Copy `custom_components/midea_coolbath` into your Home Assistant `custom_components` folder, enable Bluetooth, restart, then add the integration.
 
