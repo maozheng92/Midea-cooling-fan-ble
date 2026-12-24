@@ -406,7 +406,7 @@ def fan_preset(state: dict[str, Any]) -> str | None:
     if state.get("KITCHEN_WIND_STRONG"):
         return "强吹风"
     if state.get("KITCHEN_WIND_SOFT"):
-        return "吹风"
+        return "弱吹风"
     if state.get("BATH_VENTILATE"):
         return "换气"
     return None

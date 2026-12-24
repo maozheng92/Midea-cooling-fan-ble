@@ -12,7 +12,6 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN
 from .coordinator import CoolbathCoordinator
 from .entity import CoolbathEntity
-from .protocol import BRIGHTNESS_MODELS
 
 
 async def async_setup_entry(
@@ -33,7 +32,7 @@ class CoolbathLight(CoolbathEntity, LightEntity):
 
     def __init__(self, coordinator: CoolbathCoordinator) -> None:
         super().__init__(coordinator, "light")
-        if coordinator.device_model in BRIGHTNESS_MODELS or coordinator.is_v2:
+        if coordinator.supports_brightness:
             self._attr_color_mode = ColorMode.BRIGHTNESS
             self._attr_supported_color_modes = {ColorMode.BRIGHTNESS}
 
