@@ -101,6 +101,7 @@ def _install_homeassistant_stubs() -> None:
 _install_homeassistant_stubs()
 
 from custom_components.midea_coolbath.coordinator import CoolbathCoordinator  # noqa: E402
+from custom_components.midea_coolbath.protocol import xor_codec  # noqa: E402
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak  # noqa: E402
 from homeassistant.config_entries import ConfigEntry  # noqa: E402
 
@@ -190,9 +191,10 @@ class UndiscoveredClient:
         self.reads.append(uuid)
         return b""
 
-    async def start_notify(self, uuid, _callback):
+    async def start_notify(self, uuid, callback):
         _ = self.services
         self.notify_started = True
+        self.notify_callback = callback
 
     async def disconnect(self):
         self.is_connected = False
@@ -204,6 +206,7 @@ class DiscoveredClient:
         self.writes: list[tuple[Any, ...]] = []
         self.reads: list[str] = []
         self.notify_started = False
+        self.notify_callback = None
         self._services = _discovered_services()
 
     @property
@@ -224,9 +227,10 @@ class DiscoveredClient:
         self.reads.append(uuid)
         return b"\x01"
 
-    async def start_notify(self, uuid, _callback):
+    async def start_notify(self, uuid, callback):
         _ = self.services
         self.notify_started = True
+        self.notify_callback = callback
 
     async def disconnect(self):
         self.is_connected = False
@@ -341,5 +345,64 @@ async def test_advertisement_status_still_updates_when_gatt_is_not_ready(
     coordinator._async_on_advertisement(info, "advertisement")
 
     assert coordinator.data["BATH_LAMP"] is True
+    assert coordinator.data["BATH_SWING"] is True
     assert coordinator.data["_rssi"] == -40
     assert coordinator.available is True
+
+
+def _gatt_notify_frame(plaintext_hex: str, addr: str, encrypt_index: int = 3) -> bytes:
+    encrypted = xor_codec(plaintext_hex, addr, encrypt_index)
+    frame = bytearray([0, (encrypt_index & 0x0F) << 4])
+    frame.extend(encrypted)
+    frame[0] = len(frame) - 1
+    return bytes(frame)
+
+
+@pytest.mark.asyncio
+async def test_advertisement_swing_on_and_off_updates_status(
+    coordinator: CoolbathCoordinator,
+):
+    swing_on = bytes.fromhex("8151117da849700000220132018200195001020503")
+    swing_off = bytes.fromhex("8151117da849700000220132018200194001020503")
+    coordinator._async_on_advertisement(
+        BluetoothServiceInfoBleak({0x06A8: swing_on}, rssi=-40), "advertisement"
+    )
+    assert coordinator.data["BATH_SWING"] is True
+    coordinator._async_on_advertisement(
+        BluetoothServiceInfoBleak({0x06A8: swing_off}, rssi=-41), "advertisement"
+    )
+    assert coordinator.data["BATH_SWING"] is False
+
+
+@pytest.mark.asyncio
+async def test_gatt_notify_updates_swing_before_any_advertisement(
+    coordinator: CoolbathCoordinator, monkeypatch: pytest.MonkeyPatch
+):
+    coordinator.function_des = "22"
+    coordinator.is_v2 = True
+    coordinator.last_adv = None
+    client = DiscoveredClient()
+    bluetooth = sys.modules["homeassistant.components.bluetooth"]
+    monkeypatch.setattr(bluetooth, "async_ble_device_from_address", lambda *args, **kwargs: object())
+
+    retry = types.ModuleType("bleak_retry_connector")
+
+    async def establish_connection(*_args, **_kwargs):
+        return client
+
+    retry.establish_connection = establish_connection
+    retry.BleakClientWithServiceCache = object
+    monkeypatch.setitem(sys.modules, "bleak_retry_connector", retry)
+
+    await coordinator._async_try_gatt()
+    assert client.notify_callback is not None
+
+    payload_on = "220132018200195001020503"
+    client.notify_callback(0, bytearray(_gatt_notify_frame(payload_on, coordinator.protocol_addr)))
+    await asyncio.sleep(0)
+    assert coordinator.data["BATH_SWING"] is True
+
+    payload_off = "220132018200194001020503"
+    client.notify_callback(0, bytearray(_gatt_notify_frame(payload_off, coordinator.protocol_addr)))
+    await asyncio.sleep(0)
+    assert coordinator.data["BATH_SWING"] is False

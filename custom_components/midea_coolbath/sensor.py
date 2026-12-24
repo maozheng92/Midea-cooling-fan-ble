@@ -31,6 +31,9 @@ async def async_setup_entry(
 ) -> None:
     coordinator: CoolbathCoordinator = hass.data[DOMAIN][entry.entry_id]
     support = coordinator.capabilities
+    # cool-bath getFunSupport: V2 functionDes always sets temperature; V1 uses
+    # model bit0. The control page never draws a temperature readout, and this
+    # sensor is omitted when that flag is missing or false.
     async_add_entities(
         CoolbathSensor(coordinator, key, name, state_key, unit, state_class)
         for key, name, state_key, unit, state_class, capability in SENSORS

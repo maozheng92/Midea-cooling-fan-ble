@@ -38,14 +38,14 @@ V1 `e7` 同时具备夜灯位和摇杆亮度。把 Home Assistant 亮度改成�
 
 | 实体 | 何时创建 |
 | --- | --- |
-| `fan.凉霸` | 始终。速度对应强吹风、弱吹风，不把这两档做成预设。有换气能力时预设为换气。有摆风能力时暴露 oscillating（摆风），状态来自 `BATH_SWING`，切换发送 `BATH_SWING`。关闭发送待机 |
+| `fan.凉霸` | 始终。速度对应强吹风、弱吹风，不把这两档做成预设。有换气能力时预设为换气。有摆风能力时暴露 oscillating（摆风）。摆风状态来自广播和 GATT 通知里的 `BATH_SWING`（cool-bath `updateView` 同一字段），切换发送 `BATH_SWING`。关闭发送待机 |
 | `light.照明` | 始终。无夜灯时为开关。有夜灯且不是 V1 `07`/`e7` 时为两档亮度：低档 `BATH_NIGHT_LAMP`（亮度 128），高档 `BATH_LAMP`（亮度 255）。V1 `07`/`e7` 仍用 `BATH_BRIGHT` 与亮度加减 |
 | `switch.负离子` / `换气` / `除味` | 对应能力位为真 |
 | `switch.夜灯` | 仅 V1 `e7`：该型号同时有夜灯和真实亮度加减，夜灯不能并进亮度滑条 |
 | `button.待机` / `强吹风` / `弱吹风` | 始终 |
 | `button.亮度+` / `亮度-` | 仅 V1 `07`/`e7` |
 | `sensor.吹风档位` / `信号强度` | 始终，状态回读 |
-| `sensor.换气档位` / `除味档位` / `环境温度` / `照明亮度` | 对应能力或亮度支持。环境温度只解码 `BATH_TEMPERATURE_ENV`：有符号摄氏度；`0xAA`/`0xFF` 时为未知。`BATH_TEMPERATURE` 是取暖/浴霸设定温度 |
+| `sensor.换气档位` / `除味档位` / `环境温度` / `照明亮度` | 对应能力或亮度支持。`环境温度` 只在 `getFunSupport` 的 `temperature` 为真时创建：V2 非空 `functionDes` 恒为真，V1 看型号字节 bit0；`functionDes` 与型号都空、或 V2 型号 `0` 且 `functionDes` 为空时不创建。数值只解码 `BATH_TEMPERATURE_ENV`：有符号摄氏度；`0xAA`/`0xFF` 时为未知。`BATH_TEMPERATURE` 是取暖/浴霸设定温度。cool-bath 页本身不显示温度 |
 | `binary_sensor.在线` / `蓝牙连接` | 始终 |
 
 商品名凉霸 B3P 不是协议型号，也不会从型号字节 `0` 反推能力。V1 看广播型号字节，V2 看 `functionDes`。延时关、上下/左右摆风、风随人动、风避人吹没有出现在 cool-bath 的能力规则里，因此不创建这些实体。状态解析仍保留这些字段。

@@ -132,18 +132,38 @@ def _install_homeassistant_stubs() -> None:
 _install_homeassistant_stubs()
 
 from custom_components.midea_coolbath.protocol import parse_payload_v1, parse_payload_v2  # noqa: E402
-from custom_components.midea_coolbath.sensor import CoolbathSensor  # noqa: E402
+from custom_components.midea_coolbath.sensor import CoolbathSensor, async_setup_entry  # noqa: E402
 from homeassistant.components.sensor import SensorStateClass  # noqa: E402
+import pytest  # noqa: E402
 
 
 class FakeCoordinator:
-    def __init__(self, data: dict | None = None) -> None:
+    def __init__(
+        self,
+        data: dict | None = None,
+        *,
+        function_des: str = "",
+        device_model: str = "0",
+    ) -> None:
         self.address = "AA:BB:CC:DD:EE:FF"
-        self.device_model = "0"
-        self.is_v2 = True
+        self.function_des = function_des
+        self.device_model = device_model
+        self.is_v2 = bool(function_des) or device_model == "0"
         self.data = data if data is not None else {}
         self.available = True
         self.entry = types.SimpleNamespace(title="凉霸")
+
+    @property
+    def capabilities(self) -> dict[str, bool]:
+        from custom_components.midea_coolbath.capabilities import get_fun_support
+
+        return get_fun_support(self.function_des, self.device_model)
+
+    @property
+    def supports_brightness(self) -> bool:
+        from custom_components.midea_coolbath.capabilities import brightness_supported
+
+        return brightness_supported(self.device_model, self.is_v2, self.function_des)
 
 
 def _blow_sensor(data: dict) -> CoolbathSensor:
@@ -176,3 +196,43 @@ def test_blow_gear_sensor_reports_strong_and_soft_when_gear_byte_is_zero():
     assert _blow_sensor(v2_strong).native_value == 2
     assert _blow_sensor(v2_soft).native_value == 1
     assert _blow_sensor(v2_off).native_value == 0
+
+
+async def _sensor_names(coordinator: FakeCoordinator) -> list[str]:
+    hass = types.SimpleNamespace(data={"midea_coolbath": {"test": coordinator}})
+    entry = types.SimpleNamespace(entry_id="test")
+    added: list[CoolbathSensor] = []
+    await async_setup_entry(hass, entry, added.extend)
+    return [entity._attr_name for entity in added]
+
+
+@pytest.mark.asyncio
+async def test_env_temp_sensor_created_only_with_temperature_capability():
+    v2_with_function_des = await _sensor_names(
+        FakeCoordinator(function_des="2200", device_model="0")
+    )
+    assert "环境温度" in v2_with_function_des
+
+    v1_model_03 = await _sensor_names(FakeCoordinator(function_des="", device_model="03"))
+    assert "环境温度" in v1_model_03
+
+    v2_model_zero = await _sensor_names(FakeCoordinator(function_des="", device_model="0"))
+    assert "环境温度" not in v2_model_zero
+
+    unknown = await _sensor_names(FakeCoordinator(function_des="", device_model=""))
+    assert "环境温度" not in unknown
+
+    v1_no_temp_bit = await _sensor_names(FakeCoordinator(function_des="", device_model="02"))
+    assert "环境温度" not in v1_no_temp_bit
+
+
+def test_env_temp_sensor_does_not_invent_a_room_reading():
+    sensor = CoolbathSensor(
+        FakeCoordinator({"BATH_TEMPERATURE": 0x10, "BATH_TEMPERATURE_ENV": 0xAA}),
+        "env_temp",
+        "环境温度",
+        "BATH_TEMPERATURE_ENV",
+        "°C",
+        SensorStateClass.MEASUREMENT,
+    )
+    assert sensor.native_value is None
