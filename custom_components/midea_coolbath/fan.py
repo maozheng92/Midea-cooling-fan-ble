@@ -15,8 +15,6 @@ from .entity import CoolbathEntity
 from .protocol import fan_is_on, fan_preset
 
 PRESET_TO_CMD = {
-    PRESET_STRONG: "KITCHEN_WIND_STRONG",
-    PRESET_SOFT: "KITCHEN_WIND_SOFT",
     PRESET_VENT: "BATH_VENTILATE",
 }
 
@@ -31,24 +29,25 @@ async def async_setup_entry(
 
 
 class CoolbathFan(CoolbathEntity, FanEntity):
-    """凉霸 fan: 强吹风 / 弱吹风, optional 换气 and 摆风, off sends 待机."""
+    """凉霸 fan: speed for 强吹风 / 弱吹风, optional 换气 and 摆风, off sends 待机."""
 
     _attr_name = "凉霸"
     _attr_speed_count = 2
 
     def __init__(self, coordinator: CoolbathCoordinator) -> None:
         super().__init__(coordinator, "fan")
-        presets = [PRESET_STRONG, PRESET_SOFT]
+        presets: list[str] = []
         if has_capability(coordinator.capabilities, "vent"):
             presets.append(PRESET_VENT)
-        self._attr_preset_modes = presets
+        self._attr_preset_modes = presets or None
         self._supports_swing = has_capability(coordinator.capabilities, "swing")
         features = (
-            FanEntityFeature.PRESET_MODE
-            | FanEntityFeature.TURN_ON
+            FanEntityFeature.TURN_ON
             | FanEntityFeature.TURN_OFF
             | FanEntityFeature.SET_SPEED
         )
+        if presets:
+            features |= FanEntityFeature.PRESET_MODE
         if self._supports_swing:
             features |= FanEntityFeature.OSCILLATE
         self._attr_supported_features = features
@@ -61,11 +60,14 @@ class CoolbathFan(CoolbathEntity, FanEntity):
 
     @property
     def preset_mode(self) -> str | None:
-        return fan_preset(self.coordinator.data or {})
+        preset = fan_preset(self.coordinator.data or {})
+        if preset in (self._attr_preset_modes or []):
+            return preset
+        return None
 
     @property
     def percentage(self) -> int | None:
-        preset = self.preset_mode
+        preset = fan_preset(self.coordinator.data or {})
         if preset == PRESET_STRONG:
             return 100
         if preset in (PRESET_SOFT, PRESET_VENT):

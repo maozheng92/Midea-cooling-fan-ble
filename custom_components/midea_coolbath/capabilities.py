@@ -91,7 +91,7 @@ def brightness_supported(device_model: str, is_v2: bool, function_des: str = "")
 
 def entity_keys(support: dict[str, bool], *, brightness: bool = False) -> dict[str, tuple[str, ...]]:
     """Return the integration entities created for one capability set."""
-    fan_presets = ["强吹风", "弱吹风"]
+    fan_presets: list[str] = []
     fan_features: list[str] = []
     switches: list[str] = []
     sensors = ["blow_gear", "rssi"]

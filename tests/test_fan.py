@@ -29,6 +29,7 @@ def _install_homeassistant_stubs() -> None:
     components = _ensure_module("homeassistant.components")
     fan = _ensure_module("homeassistant.components.fan")
     switch = _ensure_module("homeassistant.components.switch")
+    button = _ensure_module("homeassistant.components.button")
     bluetooth = _ensure_module("homeassistant.components.bluetooth")
     config_entries = _ensure_module("homeassistant.config_entries")
     core = _ensure_module("homeassistant.core")
@@ -49,6 +50,9 @@ def _install_homeassistant_stubs() -> None:
         pass
 
     class SwitchEntity:
+        pass
+
+    class ButtonEntity:
         pass
 
     class ConfigEntry:
@@ -120,6 +124,7 @@ def _install_homeassistant_stubs() -> None:
     fan.FanEntity = FanEntity
     fan.FanEntityFeature = FanEntityFeature
     switch.SwitchEntity = SwitchEntity
+    button.ButtonEntity = ButtonEntity
     config_entries.ConfigEntry = getattr(config_entries, "ConfigEntry", ConfigEntry)
     core.HomeAssistant = getattr(core, "HomeAssistant", HomeAssistant)
     core.callback = getattr(core, "callback", lambda func: func)
@@ -131,6 +136,7 @@ def _install_homeassistant_stubs() -> None:
     ha.components = components
     components.fan = fan
     components.switch = switch
+    components.button = button
     components.bluetooth = bluetooth
     helpers.device_registry = device_registry
     helpers.entity_platform = entity_platform
@@ -139,6 +145,7 @@ def _install_homeassistant_stubs() -> None:
 
 _install_homeassistant_stubs()
 
+from custom_components.midea_coolbath.button import BUTTONS  # noqa: E402
 from custom_components.midea_coolbath.fan import CoolbathFan  # noqa: E402
 from custom_components.midea_coolbath.switch import SWITCHES, async_setup_entry as setup_switches  # noqa: E402
 from homeassistant.components.fan import FanEntityFeature  # noqa: E402
@@ -179,6 +186,32 @@ async def test_switch_setup_skips_swing_when_device_supports_it():
     names = [entity._attr_name for entity in added]
     assert "摆风" not in names
     assert "夜灯" in names
+
+
+def test_strong_and_soft_buttons_are_kept():
+    names = [item[1] for item in BUTTONS]
+    assert "强吹风" in names
+    assert "弱吹风" in names
+
+
+def test_fan_does_not_expose_strong_or_soft_presets():
+    fan = CoolbathFan(FakeCoordinator(function_des="2200", device_model="0"))
+    assert fan._attr_preset_modes in (None, [])
+    assert FanEntityFeature.PRESET_MODE not in fan._attr_supported_features
+    fan.coordinator.data = {"KITCHEN_WIND_STRONG": True}
+    assert fan.preset_mode is None
+    assert fan.percentage == 100
+    fan.coordinator.data = {"KITCHEN_WIND_SOFT": True}
+    assert fan.preset_mode is None
+    assert fan.percentage == 50
+
+
+def test_fan_keeps_vent_preset_when_supported():
+    fan = CoolbathFan(FakeCoordinator(function_des="", device_model="03"))
+    assert fan._attr_preset_modes == ["换气"]
+    assert FanEntityFeature.PRESET_MODE in fan._attr_supported_features
+    fan.coordinator.data = {"BATH_VENTILATE": True}
+    assert fan.preset_mode == "换气"
 
 
 def test_fan_exposes_oscillation_when_swing_supported():
@@ -225,6 +258,15 @@ async def test_fan_oscillate_sends_bath_swing_toggle():
 
     await fan.async_oscillate(False)
     coordinator.async_send_cmd.assert_awaited_once_with("BATH_SWING")
+
+
+@pytest.mark.asyncio
+async def test_fan_rejects_strong_and_soft_as_preset_commands():
+    coordinator = FakeCoordinator(function_des="2200", device_model="0")
+    fan = CoolbathFan(coordinator)
+    await fan.async_set_preset_mode("强吹风")
+    await fan.async_set_preset_mode("弱吹风")
+    coordinator.async_send_cmd.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -23,7 +23,7 @@ Copy `custom_components/midea_coolbath` into your Home Assistant `custom_compone
 
 设备名称默认 **凉霸**，连接方式为蓝牙。首页开关对应灯光实体 **照明**。
 
-实体按 `package-remoter/cool-bath` 的 `getFunSupport` 创建。每台设备都会有风扇（强吹风、弱吹风）、照明、待机，以及在线/蓝牙/信号/吹风档位。其余实体只在对应能力位为真时创建：
+实体按 `package-remoter/cool-bath` 的 `getFunSupport` 创建。每台设备都会有风扇（速度对应强吹风、弱吹风）、照明、待机、强吹风/弱吹风按钮，以及在线/蓝牙/信号/吹风档位。其余实体只在对应能力位为真时创建：
 
 | 能力来源 | 规则 |
 | --- | --- |
@@ -34,7 +34,7 @@ Copy `custom_components/midea_coolbath` into your Home Assistant `custom_compone
 
 | 实体 | 何时创建 |
 | --- | --- |
-| `fan.凉霸` | 始终。预设为强吹风、弱吹风；有换气能力时再加换气。有摆风能力时暴露 oscillating（摆风），状态来自 `BATH_SWING`，切换发送 `BATH_SWING`。关闭发送待机 |
+| `fan.凉霸` | 始终。速度对应强吹风、弱吹风，不把这两档做成预设。有换气能力时预设为换气。有摆风能力时暴露 oscillating（摆风），状态来自 `BATH_SWING`，切换发送 `BATH_SWING`。关闭发送待机 |
 | `light.照明` | 始终。仅 V1 `07`/`e7` 带亮度 |
 | `switch.夜灯` / `负离子` / `换气` / `除味` | 对应能力位为真 |
 | `button.待机` / `强吹风` / `弱吹风` | 始终 |
