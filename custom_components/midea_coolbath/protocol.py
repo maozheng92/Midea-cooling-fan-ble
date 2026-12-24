@@ -67,6 +67,12 @@ BIT_5 = 0x20
 BIT_6 = 0x40
 BIT_7 = 0x80
 
+# Official 0x40/0x26 Lua: 0xFF is missing, 0xAA is the unused/invalid sentinel.
+TEMP_MISSING = 0xFF
+TEMP_SENTINEL = 0xAA
+ROOM_TEMP_MIN = -40
+ROOM_TEMP_MAX = 80
+
 
 def ab2hex(data: bytes) -> str:
     return data.hex()
@@ -391,6 +397,40 @@ def parse_gatt_status(decrypted_hex: str, parsed_adv: CoolbathAdvertisement | No
     body = decrypted_hex[2:] if len(decrypted_hex) > 2 else decrypted_hex
     state = parse_payload_v1(body)
     return state or parse_payload_v1(decrypted_hex)
+
+
+def decode_temperature_byte(raw: Any) -> int | None:
+    """Decode a Midea bath/cool-bath temperature byte to signed Celsius.
+
+    Matches the official 0x40 Lua current_temperature rules, except 0xAA is
+    treated as unavailable instead of the Lua sentinel value -9. Values above
+    127 are two's-complement negatives. 0xFF means the field is absent.
+    """
+    if raw is None:
+        return None
+    value = int(raw) & 0xFF
+    if value in (TEMP_MISSING, TEMP_SENTINEL):
+        return None
+    if value > 127:
+        value -= 256
+    if value < ROOM_TEMP_MIN or value > ROOM_TEMP_MAX:
+        return None
+    return value
+
+
+def env_temperature_celsius(state: dict[str, Any]) -> int | None:
+    """Return room temperature in Celsius from a parsed 凉霸 status dict.
+
+    The mini program stores BATH_TEMPERATURE_ENV as a raw byte and never
+    displays it. On the shared 26/40 BLE frame that byte is also used as a
+    blow countdown, and unused units send 0xAA (170). A valid ENV reading is
+    preferred; otherwise fall back to BATH_TEMPERATURE, which is the
+    temperature field the bath page actually reads.
+    """
+    env = decode_temperature_byte(state.get("BATH_TEMPERATURE_ENV"))
+    if env is not None:
+        return env
+    return decode_temperature_byte(state.get("BATH_TEMPERATURE"))
 
 
 def fan_is_on(state: dict[str, Any]) -> bool:

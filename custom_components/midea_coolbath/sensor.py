@@ -12,6 +12,7 @@ from .capabilities import has_capability
 from .const import DOMAIN
 from .coordinator import CoolbathCoordinator
 from .entity import CoolbathEntity
+from .protocol import env_temperature_celsius
 
 SENSORS = (
     ("brightness", "照明亮度", "BATH_BRIGHT", PERCENTAGE, None, "brightness"),
@@ -58,6 +59,10 @@ class CoolbathSensor(CoolbathEntity, SensorEntity):
     @property
     def native_value(self):
         data = self.coordinator.data or {}
+        if self._state_key == "BATH_TEMPERATURE_ENV":
+            if "BATH_TEMPERATURE_ENV" not in data and "BATH_TEMPERATURE" not in data:
+                return None
+            return env_temperature_celsius(data)
         if self._state_key not in data:
             return None
         return data.get(self._state_key)

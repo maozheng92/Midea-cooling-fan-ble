@@ -145,6 +145,33 @@ def test_parse_v1_advertisement_type_40():
     assert parsed.state["BATH_LAMP"] is True
 
 
+def test_env_temperature_raw_byte_is_not_celsius_when_sentinel():
+    # User report: HA showed 170 °C while the room was about 16 °C.
+    # 170 == 0xAA, the unused/invalid temperature sentinel. Room temperature
+    # is in BATH_TEMPERATURE on this frame.
+    payload = "01" + "32" + "01" + "82" + "10" + "aa" + "50" + "01" + "02" + "05" + "03"
+    state = protocol.parse_payload_v2(payload)
+    assert state["BATH_TEMPERATURE"] == 0x10
+    assert state["BATH_TEMPERATURE_ENV"] == 0xAA
+    assert protocol.env_temperature_celsius(state) == 16
+
+
+def test_env_temperature_prefers_valid_env_byte():
+    payload = "00" + "01" + "28" + "00" + "04" + "00" + "10" + "10" + "02" + "00"
+    state = protocol.parse_payload_v1(payload)
+    assert state["BATH_TEMPERATURE_ENV"] == 0x10
+    assert protocol.env_temperature_celsius(state) == 16
+
+
+def test_env_temperature_signed_byte_and_missing():
+    assert protocol.decode_temperature_byte(0xF6) == -10
+    assert protocol.decode_temperature_byte(0xFF) is None
+    assert protocol.decode_temperature_byte(0xAA) is None
+    assert protocol.env_temperature_celsius(
+        {"BATH_TEMPERATURE": 0xFF, "BATH_TEMPERATURE_ENV": 0xAA}
+    ) is None
+
+
 def test_parse_v2_advertisement_coolbath():
     body = bytes.fromhex("815111" + ADDR + "00" + "0132018200195001020503")
     parsed = protocol.parse_advertisement(0x06A8, body)
