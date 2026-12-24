@@ -8,18 +8,18 @@ from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .capabilities import has_capability
 from .const import DOMAIN
 from .coordinator import CoolbathCoordinator
 from .entity import CoolbathEntity
 
 SENSORS = (
-    ("brightness", "照明亮度", "BATH_BRIGHT", PERCENTAGE, None),
-    ("blow_gear", "吹风档位", "BLOW_GEAR", None, SensorStateClass.MEASUREMENT),
-    ("vent_gear", "换气档位", "VENT_GEAR", None, SensorStateClass.MEASUREMENT),
-    ("delay", "延时关", "BATH_DELAY_CLOSE", "min", SensorStateClass.MEASUREMENT),
-    ("smell_level", "除味档位", "SMELL_LEVEL", None, SensorStateClass.MEASUREMENT),
-    ("env_temp", "环境温度", "BATH_TEMPERATURE_ENV", UnitOfTemperature.CELSIUS, SensorStateClass.MEASUREMENT),
-    ("rssi", "信号强度", "_rssi", "dBm", SensorStateClass.MEASUREMENT),
+    ("brightness", "照明亮度", "BATH_BRIGHT", PERCENTAGE, None, "brightness"),
+    ("blow_gear", "吹风档位", "BLOW_GEAR", None, SensorStateClass.MEASUREMENT, None),
+    ("vent_gear", "换气档位", "VENT_GEAR", None, SensorStateClass.MEASUREMENT, "vent"),
+    ("smell_level", "除味档位", "SMELL_LEVEL", None, SensorStateClass.MEASUREMENT, "smell"),
+    ("env_temp", "环境温度", "BATH_TEMPERATURE_ENV", UnitOfTemperature.CELSIUS, SensorStateClass.MEASUREMENT, "temperature"),
+    ("rssi", "信号强度", "_rssi", "dBm", SensorStateClass.MEASUREMENT, None),
 )
 
 
@@ -29,9 +29,13 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator: CoolbathCoordinator = hass.data[DOMAIN][entry.entry_id]
+    support = coordinator.capabilities
     async_add_entities(
         CoolbathSensor(coordinator, key, name, state_key, unit, state_class)
-        for key, name, state_key, unit, state_class in SENSORS
+        for key, name, state_key, unit, state_class, capability in SENSORS
+        if capability is None
+        or (capability == "brightness" and coordinator.supports_brightness)
+        or (capability != "brightness" and has_capability(support, capability))
     )
 
 

@@ -12,12 +12,11 @@ from .coordinator import CoolbathCoordinator
 from .entity import CoolbathEntity
 
 BUTTONS = (
-    ("standby", "待机", "BATH_ALL_OFF"),
-    ("bright_plus", "亮度+", "BATH_BRIGHT_PLUS"),
-    ("bright_minus", "亮度-", "BATH_BRIGHT_MINUS"),
-    ("strong", "强吹风", "KITCHEN_WIND_STRONG"),
-    ("soft", "吹风", "KITCHEN_WIND_SOFT"),
-    ("delay_close", "延时关", "BATH_DELAY_CLOSE"),
+    ("standby", "待机", "BATH_ALL_OFF", None),
+    ("bright_plus", "亮度+", "BATH_BRIGHT_PLUS", "brightness"),
+    ("bright_minus", "亮度-", "BATH_BRIGHT_MINUS", "brightness"),
+    ("strong", "强吹风", "KITCHEN_WIND_STRONG", None),
+    ("soft", "弱吹风", "KITCHEN_WIND_SOFT", None),
 )
 
 
@@ -27,7 +26,11 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator: CoolbathCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities(CoolbathButton(coordinator, key, name, cmd) for key, name, cmd in BUTTONS)
+    async_add_entities(
+        CoolbathButton(coordinator, key, name, cmd)
+        for key, name, cmd, capability in BUTTONS
+        if capability != "brightness" or coordinator.supports_brightness
+    )
 
 
 class CoolbathButton(CoolbathEntity, ButtonEntity):

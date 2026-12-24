@@ -8,7 +8,8 @@ from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from .const import DOMAIN, PRESET_MODES, PRESET_SOFT, PRESET_STRONG, PRESET_VENT
+from .capabilities import has_capability
+from .const import DOMAIN, PRESET_SOFT, PRESET_STRONG, PRESET_VENT
 from .coordinator import CoolbathCoordinator
 from .entity import CoolbathEntity
 from .protocol import fan_is_on, fan_preset
@@ -30,10 +31,9 @@ async def async_setup_entry(
 
 
 class CoolbathFan(CoolbathEntity, FanEntity):
-    """凉霸 fan: 强吹风 / 吹风 / 换气, off sends 待机."""
+    """凉霸 fan: 强吹风 / 弱吹风, optional 换气, off sends 待机."""
 
     _attr_name = "凉霸"
-    _attr_preset_modes = PRESET_MODES
     _attr_supported_features = (
         FanEntityFeature.PRESET_MODE
         | FanEntityFeature.TURN_ON
@@ -44,6 +44,10 @@ class CoolbathFan(CoolbathEntity, FanEntity):
 
     def __init__(self, coordinator: CoolbathCoordinator) -> None:
         super().__init__(coordinator, "fan")
+        presets = [PRESET_STRONG, PRESET_SOFT]
+        if has_capability(coordinator.capabilities, "vent"):
+            presets.append(PRESET_VENT)
+        self._attr_preset_modes = presets
 
     @property
     def is_on(self) -> bool | None:
@@ -84,6 +88,8 @@ class CoolbathFan(CoolbathEntity, FanEntity):
         await self.coordinator.async_send_cmd("BATH_ALL_OFF")
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
+        if preset_mode not in (self._attr_preset_modes or []):
+            return
         cmd = PRESET_TO_CMD.get(preset_mode)
         if cmd:
             await self.coordinator.async_send_cmd(cmd)

@@ -24,6 +24,7 @@ from .const import (
     CONF_PROTOCOL_ADDR,
     DOMAIN,
 )
+from .capabilities import brightness_supported, get_fun_support
 from .protocol import (
     CMD,
     GATT_SERVICE_PREFIX,
@@ -67,6 +68,14 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._gatt_lock = asyncio.Lock()
         self._gatt_connecting = False
         self.data = {}
+
+    @property
+    def capabilities(self) -> dict[str, bool]:
+        return get_fun_support(self.function_des, self.device_model)
+
+    @property
+    def supports_brightness(self) -> bool:
+        return brightness_supported(self.device_model, self.is_v2, self.function_des)
 
     async def async_start(self) -> None:
         self._unsub = bluetooth.async_register_callback(

@@ -11,7 +11,7 @@ CONF_FUNCTION_DES = "function_des"
 PLATFORMS = ["fan", "light", "switch", "sensor", "binary_sensor", "button"]
 
 PRESET_STRONG = "强吹风"
-PRESET_SOFT = "吹风"
+PRESET_SOFT = "弱吹风"
 PRESET_VENT = "换气"
 PRESET_MODES = [PRESET_STRONG, PRESET_SOFT, PRESET_VENT]
 
