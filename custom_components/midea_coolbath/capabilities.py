@@ -9,7 +9,9 @@ The control page decides visible buttons in getFunSupport / configBtns:
   bit6 anion, bit7 smell, bit0 temperature. Vent is always true.
 
 The page always shows 强吹风, 弱吹风, 开机 and 照明. It hides 换气, 摆风,
-负离子 and 夜灯 when the matching flag is missing or false.
+负离子 and 夜灯 when the matching flag is missing or false. getFunSupport
+also computes a temperature flag, but the cool-bath page never draws a
+temperature readout, so this integration does not create 环境温度.
 
 This module does not map product names such as B3P to a protocol model.
 """
@@ -121,8 +123,7 @@ def entity_keys(support: dict[str, bool], *, brightness: bool = False) -> dict[s
     if has_capability(support, "smell"):
         switches.append("smell")
         sensors.append("smell_level")
-    if has_capability(support, "temperature"):
-        sensors.append("env_temp")
+    # Cool-bath never displays temperature, even when getFunSupport sets the flag.
     if brightness:
         buttons.extend(["bright_plus", "bright_minus"])
         sensors.append("brightness")

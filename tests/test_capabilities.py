@@ -38,7 +38,7 @@ def test_v1_model_03_has_vent_and_swing_without_night():
     assert "anion" not in keys["switches"]
     assert "smell" not in keys["switches"]
     assert "brightness" not in keys["sensors"]
-    assert "env_temp" in keys["sensors"]
+    assert "env_temp" not in keys["sensors"]
     assert capabilities.brightness_supported("03", False, "") is False
 
 
@@ -97,7 +97,7 @@ def test_v2_function_des_can_hide_vent_and_show_night():
     assert "swing" not in keys["switches"]
     assert "night" not in keys["switches"]
     assert "vent" not in keys["switches"]
-    assert "env_temp" in keys["sensors"]
+    assert "env_temp" not in keys["sensors"]
     assert capabilities.brightness_supported("0", True, "2200") is False
     assert capabilities.night_folded_into_light(support, brightness=False) is True
 
@@ -148,14 +148,12 @@ def test_v2_empty_function_des_uses_model_zero_bits_not_a_product_name():
     assert "env_temp" not in keys["sensors"]
 
 
-def test_v1_model_without_temperature_bit_hides_env_temp():
-    # V1 getFunSupport temperature is model bit0. 0x02 has swing and no temperature.
-    support = capabilities.get_fun_support("", "02")
-    assert support["temperature"] is False
-    assert support["swing"] is True
-    keys = capabilities.entity_keys(support)
-    assert "env_temp" not in keys["sensors"]
-    assert keys["fan_features"] == ("oscillate",)
+def test_cool_bath_never_creates_env_temp_even_when_temperature_flag_is_set():
+    # getFunSupport may set temperature, but the cool-bath page never draws it.
+    for function_des, model in (("2200", "0"), ("22", "0"), ("", "03"), ("", "e7")):
+        support = capabilities.get_fun_support(function_des, model)
+        keys = capabilities.entity_keys(support)
+        assert "env_temp" not in keys["sensors"]
 
 
 def test_soft_wind_preset_matches_cool_bath_label():
