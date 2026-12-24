@@ -32,11 +32,16 @@ Copy `custom_components/midea_coolbath` into your Home Assistant `custom_compone
 | `functionDes` 与型号都空 | 不猜测商品型号；只保留始终显示的强吹风、弱吹风、开机/待机、照明 |
 | V1 型号 `07` / `e7` | 主包 `deviceConfig` 摇杆亮度；cool-bath 页本身没有亮度按钮 |
 
+夜灯与照明在 cool-bath 页是两个独立开关，命令分别是 `BATH_NIGHT_LAMP`（8）和 `BATH_LAMP`（6），状态位也分开。有夜灯能力时，集成把这两档收进 `light.照明`：请求亮度 ≤128 走夜灯，>128 走照明；`turn_on` 不带亮度时打开照明。状态属性仍回读 `bath_lamp` 与 `bath_night_lamp`。协议没有夜灯亮度步进，因此不把 `BATH_BRIGHT` 或亮度加减用在这两档上。
+
+V1 `e7` 同时具备夜灯位和摇杆亮度。把 Home Assistant 亮度改成夜灯/照明两档会丢掉 `BATH_BRIGHT` 与 `BATH_BRIGHT_PLUS`/`MINUS`，所以 `e7` 保持原来的亮度路径，并继续创建 `switch.夜灯`。V1 `07` 有亮度、无夜灯，不受影响。
+
 | 实体 | 何时创建 |
 | --- | --- |
 | `fan.凉霸` | 始终。速度对应强吹风、弱吹风，不把这两档做成预设。有换气能力时预设为换气。有摆风能力时暴露 oscillating（摆风），状态来自 `BATH_SWING`，切换发送 `BATH_SWING`。关闭发送待机 |
-| `light.照明` | 始终。仅 V1 `07`/`e7` 带亮度 |
-| `switch.夜灯` / `负离子` / `换气` / `除味` | 对应能力位为真 |
+| `light.照明` | 始终。无夜灯时为开关。有夜灯且不是 V1 `07`/`e7` 时为两档亮度：低档 `BATH_NIGHT_LAMP`（亮度 128），高档 `BATH_LAMP`（亮度 255）。V1 `07`/`e7` 仍用 `BATH_BRIGHT` 与亮度加减 |
+| `switch.负离子` / `换气` / `除味` | 对应能力位为真 |
+| `switch.夜灯` | 仅 V1 `e7`：该型号同时有夜灯和真实亮度加减，夜灯不能并进亮度滑条 |
 | `button.待机` / `强吹风` / `弱吹风` | 始终 |
 | `button.亮度+` / `亮度-` | 仅 V1 `07`/`e7` |
 | `sensor.吹风档位` / `信号强度` | 始终，状态回读 |

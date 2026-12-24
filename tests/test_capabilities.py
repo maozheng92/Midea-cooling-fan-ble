@@ -50,9 +50,11 @@ def test_v1_model_63_adds_night_and_anion():
     assert support["smell"] is False
     keys = capabilities.entity_keys(support, brightness=False)
     assert keys["fan_features"] == ("oscillate",)
-    assert keys["switches"] == ("night", "anion", "vent")
+    assert keys["switches"] == ("anion", "vent")
     assert "swing" not in keys["switches"]
+    assert "night" not in keys["switches"]
     assert "smell" not in keys["switches"]
+    assert capabilities.night_folded_into_light(support, brightness=False) is True
 
 
 def test_v1_model_07_keeps_brightness_from_device_config():
@@ -73,6 +75,9 @@ def test_v1_model_e7_includes_smell():
     keys = capabilities.entity_keys(support, brightness=True)
     assert "smell" in keys["switches"]
     assert "smell_level" in keys["sensors"]
+    # e7 has night and V1 brightness; folding night into brightness would drop BATH_BRIGHT.
+    assert "night" in keys["switches"]
+    assert capabilities.night_folded_into_light(support, brightness=True) is False
 
 
 def test_v2_function_des_can_hide_vent_and_show_night():
@@ -87,10 +92,12 @@ def test_v2_function_des_can_hide_vent_and_show_night():
     keys = capabilities.entity_keys(support, brightness=False)
     assert keys["fan_presets"] == ()
     assert keys["fan_features"] == ("oscillate",)
-    assert keys["switches"] == ("night",)
+    assert keys["switches"] == ()
     assert "swing" not in keys["switches"]
+    assert "night" not in keys["switches"]
     assert "vent" not in keys["switches"]
     assert capabilities.brightness_supported("0", True, "2200") is False
+    assert capabilities.night_folded_into_light(support, brightness=False) is True
 
 
 def test_v2_function_des_full_byte0_and_smell():
@@ -107,6 +114,7 @@ def test_v2_function_des_full_byte0_and_smell():
     assert "vent" in keys["switches"]
     assert "smell" in keys["switches"]
     assert "swing" not in keys["switches"]
+    assert "night" not in keys["switches"]
 
 
 def test_unknown_empty_model_and_function_des_does_not_guess():

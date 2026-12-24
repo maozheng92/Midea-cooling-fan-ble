@@ -168,6 +168,12 @@ class FakeCoordinator:
 
         return get_fun_support(self.function_des, self.device_model)
 
+    @property
+    def supports_brightness(self) -> bool:
+        from custom_components.midea_coolbath.capabilities import brightness_supported
+
+        return brightness_supported(self.device_model, self.is_v2, self.function_des)
+
 
 def test_switch_table_does_not_include_swing():
     assert all(item[0] != "swing" for item in SWITCHES)
@@ -185,7 +191,7 @@ async def test_switch_setup_skips_swing_when_device_supports_it():
 
     names = [entity._attr_name for entity in added]
     assert "摆风" not in names
-    assert "夜灯" in names
+    assert "夜灯" not in names
 
 
 def test_strong_and_soft_buttons_are_kept():
