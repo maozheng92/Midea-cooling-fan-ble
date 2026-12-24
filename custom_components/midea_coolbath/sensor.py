@@ -60,7 +60,7 @@ class CoolbathSensor(CoolbathEntity, SensorEntity):
     def native_value(self):
         data = self.coordinator.data or {}
         if self._state_key == "BATH_TEMPERATURE_ENV":
-            if "BATH_TEMPERATURE_ENV" not in data and "BATH_TEMPERATURE" not in data:
+            if "BATH_TEMPERATURE_ENV" not in data:
                 return None
             return env_temperature_celsius(data)
         if self._state_key == "BLOW_GEAR":
