@@ -422,15 +422,17 @@ def env_temperature_celsius(state: dict[str, Any]) -> int | None:
     """Return room temperature in Celsius from a parsed 凉霸 status dict.
 
     The mini program stores BATH_TEMPERATURE_ENV as a raw byte and never
-    displays it. On the shared 26/40 BLE frame that byte is also used as a
-    blow countdown, and unused units send 0xAA (170). A valid ENV reading is
-    preferred; otherwise fall back to BATH_TEMPERATURE, which is the
-    temperature field the bath page actually reads.
+    displays it. Unused units send 0xAA (170). BATH_TEMPERATURE is the
+    heating/bath setpoint on the shared 26/40 BLE frame: a recovered bath
+    status capture labels that byte as the heat setpoint (0xFF when heat is
+    off) and the ENV slot as a blow countdown. WiFi 0x40 current_temperature
+    lives in a longer UART body that this compact BLE status does not carry.
+    GATT QUERY on the cool-bath page is parsed with the same compact layout.
+
+    Room temperature comes from a valid BATH_TEMPERATURE_ENV reading. When
+    that byte is the sentinel, the sensor stays unknown.
     """
-    env = decode_temperature_byte(state.get("BATH_TEMPERATURE_ENV"))
-    if env is not None:
-        return env
-    return decode_temperature_byte(state.get("BATH_TEMPERATURE"))
+    return decode_temperature_byte(state.get("BATH_TEMPERATURE_ENV"))
 
 
 # 凉霸 吹风档位: cool-bath uses strong/weak status bits, not BLOW_GEAR.

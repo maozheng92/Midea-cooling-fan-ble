@@ -145,18 +145,31 @@ def test_parse_v1_advertisement_type_40():
     assert parsed.state["BATH_LAMP"] is True
 
 
-def test_env_temperature_raw_byte_is_not_celsius_when_sentinel():
-    # User report: HA showed 170 °C while the room was about 16 °C.
-    # 170 == 0xAA, the unused/invalid temperature sentinel. Room temperature
-    # is in BATH_TEMPERATURE on this frame.
-    payload = "01" + "32" + "01" + "82" + "10" + "aa" + "50" + "01" + "02" + "05" + "03"
+def test_env_temperature_sentinel_stays_unknown():
+    # User report: HA first showed 170 °C (0xAA), then 未知 after that
+    # sentinel was rejected. Compact BLE status carries BATH_TEMPERATURE as
+    # the heat/bath setpoint and BATH_TEMPERATURE_ENV as the named ENV byte.
+    payload = "01" + "32" + "01" + "82" + "ff" + "aa" + "50" + "01" + "02" + "05" + "03"
     state = protocol.parse_payload_v2(payload)
-    assert state["BATH_TEMPERATURE"] == 0x10
+    assert state["BATH_TEMPERATURE"] == 0xFF
     assert state["BATH_TEMPERATURE_ENV"] == 0xAA
-    assert protocol.env_temperature_celsius(state) == 16
+    assert protocol.env_temperature_celsius(state) is None
 
 
-def test_env_temperature_prefers_valid_env_byte():
+def test_env_temperature_does_not_use_setpoint_fallback():
+    payload = "01" + "32" + "01" + "82" + "24" + "aa" + "50" + "01" + "02" + "05" + "03"
+    state = protocol.parse_payload_v2(payload)
+    assert state["BATH_TEMPERATURE"] == 36
+    assert state["BATH_TEMPERATURE_ENV"] == 0xAA
+    assert protocol.env_temperature_celsius(state) is None
+    invented = protocol.parse_payload_v2(
+        "01" + "32" + "01" + "82" + "10" + "aa" + "50" + "01" + "02" + "05" + "03"
+    )
+    assert invented["BATH_TEMPERATURE"] == 0x10
+    assert protocol.env_temperature_celsius(invented) is None
+
+
+def test_env_temperature_valid_env_byte():
     payload = "00" + "01" + "28" + "00" + "04" + "00" + "10" + "10" + "02" + "00"
     state = protocol.parse_payload_v1(payload)
     assert state["BATH_TEMPERATURE_ENV"] == 0x10
@@ -170,6 +183,26 @@ def test_env_temperature_signed_byte_and_missing():
     assert protocol.env_temperature_celsius(
         {"BATH_TEMPERATURE": 0xFF, "BATH_TEMPERATURE_ENV": 0xAA}
     ) is None
+    assert protocol.env_temperature_celsius({"BATH_TEMPERATURE": 16}) is None
+
+
+def test_gatt_query_status_uses_same_compact_temperature_bytes():
+    # Cool-bath QUERY notify is sliced like the advertisement payload and
+    # parsed with parsePayloadV2 / parsePayload. No extra room-temperature byte.
+    adv = protocol.CoolbathAdvertisement(
+        addr=ADDR,
+        device_type="40",
+        device_model="0",
+        is_v2=True,
+        function_des="00",
+        payload="",
+        state={},
+    )
+    decrypted = "00" + "01320182ffaa5001020503"
+    state = protocol.parse_gatt_status(decrypted, adv)
+    assert state["BATH_TEMPERATURE"] == 0xFF
+    assert state["BATH_TEMPERATURE_ENV"] == 0xAA
+    assert protocol.env_temperature_celsius(state) is None
 
 
 def test_blow_level_uses_strong_and_soft_bits_when_blow_gear_is_zero():
