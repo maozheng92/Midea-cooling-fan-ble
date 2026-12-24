@@ -1,6 +1,6 @@
 {
   "domain": "midea_coolbath",
-  "name": "Midea Cool Bath",
+  "name": "Midea Lighting ble",
   "codeowners": [],
   "config_flow": true,
   "dependencies": ["bluetooth_adapters"],
