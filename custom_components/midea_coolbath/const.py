@@ -51,8 +51,14 @@ PRESET_SOFT = "弱吹风"
 PRESET_VENT = "换气"
 PRESET_MODES = [PRESET_STRONG, PRESET_SOFT, PRESET_VENT]
 
-ADV_STALE_SECONDS = 30
+# Home Assistant drops unchanged advertisements from async_register_callback.
+# Keep availability in line with the Bluetooth connectable fallback window so
+# an idle 凉霸 that keeps repeating the same status packet stays controllable.
+ADV_STALE_SECONDS = 195
 CMD_ADV_INTERVAL = 0.6
+# If the connectable BLEDevice is missing after idle, wait this long for a
+# fresh advertisement before giving up on GATT.
+GATT_REDISCOVER_SECONDS = 8.0
 # After a GATT write, wait briefly for the device to apply the command,
 # then disconnect so it resumes status advertisements for the remote.
 GATT_SETTLE_SECONDS = 0.4

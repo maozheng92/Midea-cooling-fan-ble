@@ -47,8 +47,10 @@ def _install_homeassistant_stubs() -> None:
     bluetooth.BluetoothChange = BluetoothChange
     bluetooth.BluetoothScanningMode = BluetoothScanningMode
     bluetooth.async_register_callback = lambda *args, **kwargs: (lambda: None)
+    bluetooth.async_register_advertisement_callback = lambda *args, **kwargs: (lambda: None)
     bluetooth.async_last_service_info = lambda *args, **kwargs: None
     bluetooth.async_ble_device_from_address = lambda *args, **kwargs: None
+    bluetooth.async_clear_advertisement_history = lambda *args, **kwargs: None
 
     class ConfigEntry:
         def __init__(self) -> None:
@@ -99,8 +101,16 @@ def _install_homeassistant_stubs() -> None:
 
 
 _install_homeassistant_stubs()
+_bluetooth = sys.modules["homeassistant.components.bluetooth"]
+if not hasattr(_bluetooth, "async_register_advertisement_callback"):
+    _bluetooth.async_register_advertisement_callback = lambda *args, **kwargs: (lambda: None)
+if not hasattr(_bluetooth, "async_clear_advertisement_history"):
+    _bluetooth.async_clear_advertisement_history = lambda *args, **kwargs: None
+
+import time  # noqa: E402
 
 from custom_components.midea_coolbath.advertiser import AdvertiserError  # noqa: E402
+from custom_components.midea_coolbath.const import ADV_STALE_SECONDS  # noqa: E402
 from custom_components.midea_coolbath.coordinator import CoolbathCoordinator  # noqa: E402
 from custom_components.midea_coolbath.protocol import xor_codec  # noqa: E402
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak  # noqa: E402
@@ -480,3 +490,95 @@ async def test_end_advertisement_failure_does_not_resend_over_gatt(
 
     assert len(calls) == 2
     coordinator._async_gatt_command.assert_awaited()
+
+
+IDLE_STATUS = bytes.fromhex("8151117da849700000000132018200195001020503")
+
+
+@pytest.mark.asyncio
+async def test_identical_idle_advertisement_keeps_device_available(
+    coordinator: CoolbathCoordinator,
+):
+    info = BluetoothServiceInfoBleak({0x06A8: IDLE_STATUS}, rssi=-40)
+    coordinator._async_on_every_advertisement(info)
+    assert coordinator.available is True
+
+    coordinator.last_seen = time.monotonic() - (ADV_STALE_SECONDS + 1)
+    assert coordinator.available is False
+
+    updates: list[str] = []
+    coordinator.async_update_listeners = lambda: updates.append("available")  # type: ignore[method-assign]
+    coordinator._async_on_every_advertisement(info)
+
+    assert coordinator.available is True
+    assert coordinator.data["BATH_LAMP"] is True
+    assert updates == ["available"]
+
+
+@pytest.mark.asyncio
+async def test_async_start_listens_for_repeated_advertisements(
+    coordinator: CoolbathCoordinator, monkeypatch: pytest.MonkeyPatch
+):
+    bluetooth = sys.modules["homeassistant.components.bluetooth"]
+    registered: dict[str, Any] = {}
+
+    def register_every(_hass, callback, address):
+        registered["callback"] = callback
+        registered["address"] = address
+        return lambda: registered.update({"cancelled": True})
+
+    monkeypatch.setattr(bluetooth, "async_register_advertisement_callback", register_every)
+    monkeypatch.setattr(
+        bluetooth,
+        "async_register_callback",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("changed-only callback")),
+    )
+
+    await coordinator.async_start()
+
+    assert registered["address"] == coordinator.address
+    registered["callback"](BluetoothServiceInfoBleak({0x06A8: IDLE_STATUS}, rssi=-42))
+    assert coordinator.available is True
+    assert coordinator.data["_rssi"] == -42
+
+    await coordinator.async_stop()
+    assert registered.get("cancelled") is True
+
+
+@pytest.mark.asyncio
+async def test_gatt_connect_rediscovers_device_after_idle(
+    coordinator: CoolbathCoordinator, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(
+        "custom_components.midea_coolbath.coordinator.GATT_SETTLE_SECONDS", 0
+    )
+    client = DiscoveredClient()
+    bluetooth = sys.modules["homeassistant.components.bluetooth"]
+    lookups = {"count": 0}
+
+    def lookup(*_args, **_kwargs):
+        lookups["count"] += 1
+        if lookups["count"] == 1:
+            return None
+        return object()
+
+    async def active_scan(_hass, duration=None):
+        assert duration == 8.0
+
+    monkeypatch.setattr(bluetooth, "async_ble_device_from_address", lookup)
+    monkeypatch.setattr(bluetooth, "async_request_active_scan", active_scan, raising=False)
+
+    retry = types.ModuleType("bleak_retry_connector")
+
+    async def establish_connection(*_args, **_kwargs):
+        return client
+
+    retry.establish_connection = establish_connection
+    retry.BleakClientWithServiceCache = object
+    monkeypatch.setitem(sys.modules, "bleak_retry_connector", retry)
+
+    await coordinator.async_send_cmd("BATH_LAMP")
+
+    assert lookups["count"] >= 2
+    assert len(client.writes) == 1
+    coordinator._async_advertise_cmd.assert_not_awaited()
