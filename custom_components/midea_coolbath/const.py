@@ -53,3 +53,6 @@ PRESET_MODES = [PRESET_STRONG, PRESET_SOFT, PRESET_VENT]
 
 ADV_STALE_SECONDS = 30
 CMD_ADV_INTERVAL = 0.6
+# After a GATT fallback write, wait briefly for the device to apply the
+# command, then disconnect so it resumes status advertisements for the remote.
+GATT_SETTLE_SECONDS = 0.4
