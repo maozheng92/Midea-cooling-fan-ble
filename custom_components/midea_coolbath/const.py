@@ -59,6 +59,9 @@ CMD_ADV_INTERVAL = 0.6
 # If the connectable BLEDevice is missing after idle, wait this long for a
 # fresh advertisement before giving up on GATT.
 GATT_REDISCOVER_SECONDS = 8.0
-# After a GATT write, wait briefly for the device to apply the command,
-# then disconnect so it resumes status advertisements for the remote.
+# After a GATT write, wait briefly for the device to apply the command.
 GATT_SETTLE_SECONDS = 0.4
+# Keep the GATT link open briefly after a command so the next control does
+# not pay another connect/discover delay. Disconnect afterwards so status
+# advertisements resume for Home Assistant and the physical remote.
+GATT_HOLD_SECONDS = 8.0
