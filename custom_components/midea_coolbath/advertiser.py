@@ -27,8 +27,15 @@ class BlueZAdvertiser:
         self._registered = False
 
     async def _ensure_bus(self) -> Any:
-        if self._bus is not None:
+        if self._bus is not None and getattr(self._bus, "connected", True):
             return self._bus
+        if self._bus is not None:
+            try:
+                self._bus.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+            self._bus = None
+            self._registered = False
         try:
             from dbus_fast.aio import MessageBus
             from dbus_fast.constants import BusType

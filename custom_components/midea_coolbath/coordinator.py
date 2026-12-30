@@ -23,6 +23,7 @@ from .const import (
     CONF_IS_V2,
     CONF_PROTOCOL_ADDR,
     DOMAIN,
+    GATT_REDISCOVER_SECONDS,
     GATT_SETTLE_SECONDS,
 )
 from .capabilities import brightness_supported, get_fun_support
@@ -64,6 +65,7 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._read_uuid: str | None = None
         self._service_uuid: str | None = None
         self._unsub = None
+        self._unsub_adv = None
         self._advertiser = BlueZAdvertiser()
         self._cmd_lock = asyncio.Lock()
         self._gatt_lock = asyncio.Lock()
@@ -79,12 +81,23 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return brightness_supported(self.device_model, self.is_v2, self.function_des)
 
     async def async_start(self) -> None:
-        self._unsub = bluetooth.async_register_callback(
-            self.hass,
-            self._async_on_advertisement,
-            {"address": self.address, "connectable": False},
-            bluetooth.BluetoothScanningMode.ACTIVE,
-        )
+        # async_register_callback skips identical advertisements. An idle 凉霸
+        # repeats the same status packet, so last_seen would go stale and every
+        # entity would become unavailable until the state changed again.
+        register_every = getattr(bluetooth, "async_register_advertisement_callback", None)
+        if register_every is not None:
+            self._unsub_adv = register_every(
+                self.hass,
+                self._async_on_every_advertisement,
+                self.address,
+            )
+        else:
+            self._unsub = bluetooth.async_register_callback(
+                self.hass,
+                self._async_on_advertisement,
+                {"address": self.address, "connectable": False},
+                bluetooth.BluetoothScanningMode.ACTIVE,
+            )
         service_info = bluetooth.async_last_service_info(self.hass, self.address, connectable=False)
         if service_info is None:
             service_info = bluetooth.async_last_service_info(self.hass, self.address, connectable=True)
@@ -92,6 +105,9 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._async_on_advertisement(service_info, bluetooth.BluetoothChange.ADVERTISEMENT)
 
     async def async_stop(self) -> None:
+        if self._unsub_adv:
+            self._unsub_adv()
+            self._unsub_adv = None
         if self._unsub:
             self._unsub()
             self._unsub = None
@@ -102,6 +118,11 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.gatt_connected:
             return True
         return (time.monotonic() - self.last_seen) < ADV_STALE_SECONDS
+
+    @callback
+    def _async_on_every_advertisement(self, service_info: BluetoothServiceInfoBleak) -> None:
+        """Handle every advertisement, including repeats of the same status packet."""
+        self._async_on_advertisement(service_info, bluetooth.BluetoothChange.ADVERTISEMENT)
 
     @callback
     def _async_on_advertisement(
@@ -117,6 +138,8 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if parsed.addr.lower() != self.protocol_addr.lower():
                 _LOGGER.debug("Ignoring advertisement with addr %s", parsed.addr)
                 return
+        was_available = self.available
+        previous_raw = self.last_adv.raw_hex if self.last_adv is not None else None
         self.last_adv = parsed
         self.last_seen = time.monotonic()
         self.device_model = parsed.device_model or self.device_model
@@ -128,7 +151,10 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         merged["_connect"] = parsed.connect
         merged["_model"] = parsed.device_model
         merged["_v2"] = parsed.is_v2
-        self.async_set_updated_data(merged)
+        if previous_raw != parsed.raw_hex or not self.data:
+            self.async_set_updated_data(merged)
+        elif not was_available:
+            self.async_update_listeners()
 
     async def async_send_cmd(self, key: str) -> None:
         if key not in CMD:
@@ -337,8 +363,9 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except ImportError:
             _LOGGER.debug("GATT libraries unavailable")
             return
-        device = async_ble_device_from_address(self.hass, self.address, connectable=True)
+        device = await self._async_resolve_ble_device(async_ble_device_from_address)
         if device is None:
+            _LOGGER.debug("No connectable BLEDevice for %s after idle rediscovery", self.address)
             return
         try:
             client = await establish_connection(
@@ -439,10 +466,52 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception:  # noqa: BLE001
             pass
 
+    async def _async_resolve_ble_device(self, lookup: Any) -> Any | None:
+        """Return a connectable BLEDevice, waiting for a fresh advertisement if needed."""
+        device = lookup(self.hass, self.address, connectable=True)
+        if device is not None:
+            return device
+        request_scan = getattr(bluetooth, "async_request_active_scan", None)
+        if request_scan is not None:
+            try:
+                await request_scan(self.hass, duration=GATT_REDISCOVER_SECONDS)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Active scan before GATT connect failed: %s", err)
+        device = lookup(self.hass, self.address, connectable=True)
+        if device is not None:
+            return device
+        process_advertisements = getattr(bluetooth, "async_process_advertisements", None)
+        scanning_mode = getattr(bluetooth, "BluetoothScanningMode", None)
+        if process_advertisements is None or scanning_mode is None:
+            return None
+        try:
+            await process_advertisements(
+                self.hass,
+                lambda _info: True,
+                {"address": self.address, "connectable": False},
+                scanning_mode.ACTIVE,
+                GATT_REDISCOVER_SECONDS,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Waiting for advertisement before GATT connect failed: %s", err)
+        return lookup(self.hass, self.address, connectable=True)
+
+    def _async_clear_advertisement_history(self) -> None:
+        clear_history = getattr(bluetooth, "async_clear_advertisement_history", None)
+        if clear_history is None:
+            return
+        try:
+            clear_history(self.hass, self.address)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Clearing advertisement history failed: %s", err)
+
     async def _async_disconnect_gatt(self) -> None:
         client = self._client
         self._clear_gatt_state()
         await self._async_close_client(client)
+        # After a GATT session the next status packet is often identical to the
+        # last one. Clear history so Home Assistant delivers that advertisement.
+        self._async_clear_advertisement_history()
 
     async def _async_update_data(self) -> dict[str, Any]:
         return self.data or {}
