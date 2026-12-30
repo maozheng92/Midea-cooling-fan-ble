@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from homeassistant.components.light import ColorMode, LightEntity
@@ -18,6 +19,9 @@ from .entity import CoolbathEntity
 # has no intermediate night-lamp steps: 夜灯 is BATH_NIGHT_LAMP, 照明 is BATH_LAMP.
 NIGHT_BRIGHTNESS = 128
 MAIN_BRIGHTNESS = 255
+# After switching 夜灯/照明, wait for the device status before deciding
+# whether the previous lamp still needs its own toggle.
+LAMP_SWITCH_WAIT_SECONDS = 1.2
 
 
 async def async_setup_entry(
@@ -109,13 +113,41 @@ class CoolbathLight(CoolbathEntity, LightEntity):
         if currently_on != want_on:
             await self.coordinator.async_send_cmd(cmd)
 
+    async def _async_wait_for_lamp_bits(
+        self, previous_lamp: bool | None, previous_night: bool | None
+    ) -> None:
+        deadline = asyncio.get_running_loop().time() + LAMP_SWITCH_WAIT_SECONDS
+        while asyncio.get_running_loop().time() < deadline:
+            if self._lamp_on() != previous_lamp or self._night_on() != previous_night:
+                return
+            await asyncio.sleep(0.05)
+
     async def _async_select_night(self) -> None:
-        await self._async_toggle_if_needed(self._lamp_on(), False, "BATH_LAMP")
-        await self._async_toggle_if_needed(self._night_on(), True, "BATH_NIGHT_LAMP")
+        lamp_was = self._lamp_on()
+        night_was = self._night_on()
+        if night_was:
+            if lamp_was:
+                await self.coordinator.async_send_cmd("BATH_LAMP")
+            return
+        # Turn the target lamp on first so a night/main switch does not go dark.
+        await self.coordinator.async_send_cmd("BATH_NIGHT_LAMP")
+        if lamp_was:
+            await self._async_wait_for_lamp_bits(lamp_was, night_was)
+            if self._lamp_on():
+                await self.coordinator.async_send_cmd("BATH_LAMP")
 
     async def _async_select_main(self) -> None:
-        await self._async_toggle_if_needed(self._night_on(), False, "BATH_NIGHT_LAMP")
-        await self._async_toggle_if_needed(self._lamp_on(), True, "BATH_LAMP")
+        lamp_was = self._lamp_on()
+        night_was = self._night_on()
+        if lamp_was:
+            if night_was:
+                await self.coordinator.async_send_cmd("BATH_NIGHT_LAMP")
+            return
+        await self.coordinator.async_send_cmd("BATH_LAMP")
+        if night_was:
+            await self._async_wait_for_lamp_bits(lamp_was, night_was)
+            if self._night_on():
+                await self.coordinator.async_send_cmd("BATH_NIGHT_LAMP")
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         if self._night_levels:

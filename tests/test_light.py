@@ -154,6 +154,7 @@ class FakeCoordinator:
         is_v2: bool | None = None,
         data: dict | None = None,
         supports_brightness: bool | None = None,
+        lamp_exclusive: bool = True,
     ) -> None:
         self.address = "AA:BB:CC:DD:EE:FF"
         self.function_des = function_des
@@ -162,8 +163,25 @@ class FakeCoordinator:
         self.data = data if data is not None else {}
         self.available = True
         self.entry = types.SimpleNamespace(title="凉霸")
-        self.async_send_cmd = AsyncMock()
+        self.async_send_cmd = AsyncMock(side_effect=self._apply_cmd)
         self._supports_brightness = supports_brightness
+        self._lamp_exclusive = lamp_exclusive
+        self.sent: list[str] = []
+
+    async def _apply_cmd(self, key: str) -> None:
+        self.sent.append(key)
+        data = dict(self.data or {})
+        if key == "BATH_LAMP":
+            lamp_on = not bool(data.get("BATH_LAMP"))
+            data["BATH_LAMP"] = lamp_on
+            if self._lamp_exclusive and lamp_on:
+                data["BATH_NIGHT_LAMP"] = False
+        elif key == "BATH_NIGHT_LAMP":
+            night_on = not bool(data.get("BATH_NIGHT_LAMP"))
+            data["BATH_NIGHT_LAMP"] = night_on
+            if self._lamp_exclusive and night_on:
+                data["BATH_LAMP"] = False
+        self.data = data
 
     @property
     def capabilities(self) -> dict[str, bool]:
@@ -181,7 +199,7 @@ class FakeCoordinator:
 
 
 def _sent(coordinator: FakeCoordinator) -> list[str]:
-    return [call.args[0] for call in coordinator.async_send_cmd.await_args_list]
+    return list(coordinator.sent)
 
 
 def test_light_without_night_stays_onoff():
@@ -223,10 +241,12 @@ async def test_low_brightness_uses_night_lamp_command_and_state():
     await light.async_turn_on(brightness=NIGHT_BRIGHTNESS)
     assert _sent(coordinator) == ["BATH_NIGHT_LAMP"]
 
-    coordinator.async_send_cmd.reset_mock()
+    coordinator.sent.clear()
     coordinator.data = {"BATH_LAMP": True, "BATH_NIGHT_LAMP": False}
     await light.async_turn_on(brightness=1)
-    assert _sent(coordinator) == ["BATH_LAMP", "BATH_NIGHT_LAMP"]
+    assert _sent(coordinator) == ["BATH_NIGHT_LAMP"]
+    assert coordinator.data["BATH_NIGHT_LAMP"] is True
+    assert coordinator.data["BATH_LAMP"] is False
 
 
 @pytest.mark.asyncio
@@ -239,12 +259,35 @@ async def test_high_brightness_uses_main_lamp_command_and_state():
     light = CoolbathLight(coordinator)
 
     await light.async_turn_on(brightness=MAIN_BRIGHTNESS)
-    assert _sent(coordinator) == ["BATH_NIGHT_LAMP", "BATH_LAMP"]
+    assert _sent(coordinator) == ["BATH_LAMP"]
+    assert coordinator.data["BATH_LAMP"] is True
+    assert coordinator.data["BATH_NIGHT_LAMP"] is False
 
-    coordinator.async_send_cmd.reset_mock()
+    coordinator.sent.clear()
     coordinator.data = {"BATH_LAMP": True, "BATH_NIGHT_LAMP": False}
     await light.async_turn_on(brightness=MAIN_BRIGHTNESS)
-    coordinator.async_send_cmd.assert_not_awaited()
+    assert _sent(coordinator) == []
+
+
+@pytest.mark.asyncio
+async def test_brightness_switch_turns_off_leftover_lamp_when_both_stay_on(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(
+        "custom_components.midea_coolbath.light.LAMP_SWITCH_WAIT_SECONDS", 0
+    )
+    coordinator = FakeCoordinator(
+        function_des="2200",
+        device_model="0",
+        data={"BATH_LAMP": False, "BATH_NIGHT_LAMP": True},
+        lamp_exclusive=False,
+    )
+    light = CoolbathLight(coordinator)
+
+    await light.async_turn_on(brightness=MAIN_BRIGHTNESS)
+    assert _sent(coordinator) == ["BATH_LAMP", "BATH_NIGHT_LAMP"]
+    assert coordinator.data["BATH_LAMP"] is True
+    assert coordinator.data["BATH_NIGHT_LAMP"] is False
 
 
 @pytest.mark.asyncio
