@@ -100,6 +100,7 @@ def _install_homeassistant_stubs() -> None:
 
 _install_homeassistant_stubs()
 
+from custom_components.midea_coolbath.advertiser import AdvertiserError  # noqa: E402
 from custom_components.midea_coolbath.coordinator import CoolbathCoordinator  # noqa: E402
 from custom_components.midea_coolbath.protocol import xor_codec  # noqa: E402
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak  # noqa: E402
@@ -261,6 +262,8 @@ async def test_write_before_discovery_does_not_call_write_gatt_char(coordinator:
 
     assert client.writes == []
     coordinator._async_advertise_cmd.assert_awaited()
+    assert coordinator.gatt_connected is False
+    assert coordinator._client is None
 
 
 @pytest.mark.asyncio
@@ -329,10 +332,16 @@ async def test_try_gatt_binds_write_uuid_from_discovered_services(
     assert coordinator._notify_uuid == NOTIFY_UUID
     assert client.notify_started is True
 
+    monkeypatch.setattr(
+        "custom_components.midea_coolbath.coordinator.GATT_SETTLE_SECONDS", 0
+    )
     await coordinator.async_send_cmd("BATH_LAMP")
     assert len(client.writes) == 1
     assert client.writes[0][0] == WRITE_UUID
     coordinator._async_advertise_cmd.assert_not_awaited()
+    assert coordinator.gatt_connected is False
+    assert coordinator._client is None
+    assert client.is_connected is False
 
 
 @pytest.mark.asyncio
@@ -406,3 +415,68 @@ async def test_gatt_notify_updates_swing_before_any_advertisement(
     client.notify_callback(0, bytearray(_gatt_notify_frame(payload_off, coordinator.protocol_addr)))
     await asyncio.sleep(0)
     assert coordinator.data["BATH_SWING"] is False
+
+
+@pytest.mark.asyncio
+async def test_advertisement_does_not_open_gatt(coordinator: CoolbathCoordinator):
+    coordinator._async_try_gatt = AsyncMock()  # type: ignore[method-assign]
+    body = bytes.fromhex("8151117da849700000000132018200195001020503")
+    coordinator._async_on_advertisement(
+        BluetoothServiceInfoBleak({0x06A8: body}, rssi=-40), "advertisement"
+    )
+    await asyncio.sleep(0)
+    coordinator._async_try_gatt.assert_not_awaited()
+    assert coordinator.gatt_connected is False
+
+
+@pytest.mark.asyncio
+async def test_gatt_command_writes_then_disconnects(
+    coordinator: CoolbathCoordinator, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(
+        "custom_components.midea_coolbath.coordinator.GATT_SETTLE_SECONDS", 0
+    )
+    client = DiscoveredClient()
+    bluetooth = sys.modules["homeassistant.components.bluetooth"]
+    monkeypatch.setattr(bluetooth, "async_ble_device_from_address", lambda *args, **kwargs: object())
+
+    retry = types.ModuleType("bleak_retry_connector")
+
+    async def establish_connection(*_args, **_kwargs):
+        return client
+
+    retry.establish_connection = establish_connection
+    retry.BleakClientWithServiceCache = object
+    monkeypatch.setitem(sys.modules, "bleak_retry_connector", retry)
+
+    await coordinator.async_send_cmd("BATH_LAMP")
+
+    assert len(client.writes) == 1
+    assert client.writes[0][0] == WRITE_UUID
+    coordinator._async_advertise_cmd.assert_not_awaited()
+    assert coordinator.gatt_connected is False
+    assert coordinator._client is None
+    assert client.is_connected is False
+
+
+@pytest.mark.asyncio
+async def test_end_advertisement_failure_does_not_resend_over_gatt(
+    coordinator: CoolbathCoordinator,
+):
+    coordinator._async_advertise_cmd = CoolbathCoordinator._async_advertise_cmd.__get__(
+        coordinator, CoolbathCoordinator
+    )
+    calls: list[bytes] = []
+
+    async def advertise(_manufacturer_id: int, payload: bytes, _duration: float) -> None:
+        calls.append(payload)
+        if len(calls) == 2:
+            raise RuntimeError("END frame failed")
+
+    coordinator._advertiser.advertise = advertise  # type: ignore[method-assign]
+    coordinator._async_gatt_command = AsyncMock(return_value=False)  # type: ignore[method-assign]
+
+    await coordinator.async_send_cmd("BATH_LAMP")
+
+    assert len(calls) == 2
+    coordinator._async_gatt_command.assert_awaited()

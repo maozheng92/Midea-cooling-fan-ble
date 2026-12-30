@@ -16,8 +16,9 @@ Copy `custom_components/midea_coolbath` into your Home Assistant `custom_compone
 ## 蓝牙要求 / Bluetooth
 
 - 状态回读依赖 BLE 广播。V2 凉霸使用厂商 ID `0x06A8`。
-- 控制指令与小程序相同：优先 GATT（服务 UUID 前缀 `0000AAAA`），否则由本机蓝牙适配器发送加密广播命令帧 + END 帧。
-- ESPHome Bluetooth proxy 可以扫描和 GATT 连接，但通常不能替 HA 主机发射控制广播。广播控制需要支持 LE Advertising 的本地 BlueZ 适配器。
+- 控制指令优先短暂连接 GATT（服务 UUID 前缀 `0000AAAA`）发送，写完后立即断开。设备随后恢复状态广播，Home Assistant 和实体遥控都能同步开关。
+- 只有 GATT 连不上时，才由本机蓝牙适配器发送加密广播命令帧 + END 帧。
+- ESPHome Bluetooth proxy 可以扫描和 GATT 连接，但通常不能替 HA 主机发射控制广播。广播回退需要支持 LE Advertising 的本地 BlueZ 适配器。
 
 ## 实体 / Entities
 
@@ -32,7 +33,7 @@ Copy `custom_components/midea_coolbath` into your Home Assistant `custom_compone
 | `functionDes` 与型号都空 | 不猜测商品型号；只保留始终显示的强吹风、弱吹风、开机/待机、照明 |
 | V1 型号 `07` / `e7` | 主包 `deviceConfig` 摇杆亮度；cool-bath 页本身没有亮度按钮 |
 
-夜灯与照明在 cool-bath 页是两个独立开关，命令分别是 `BATH_NIGHT_LAMP`（8）和 `BATH_LAMP`（6），状态位也分开。有夜灯能力时，集成把这两档收进 `light.照明`：请求亮度 ≤128 走夜灯，>128 走照明；`turn_on` 不带亮度时打开照明。状态属性仍回读 `bath_lamp` 与 `bath_night_lamp`。协议没有夜灯亮度步进，因此不把 `BATH_BRIGHT` 或亮度加减用在这两档上。
+夜灯与照明在 cool-bath 页是两个独立开关，命令分别是 `BATH_NIGHT_LAMP`（8）和 `BATH_LAMP`（6），状态位也分开。有夜灯能力时，集成把这两档收进 `light.照明`：请求亮度 ≤128 走夜灯，>128 走照明；`turn_on` 不带亮度时打开照明。两档互切时先打开目标灯，等状态回读后若另一档仍亮再关掉，避免先关灯再开。状态属性仍回读 `bath_lamp` 与 `bath_night_lamp`。协议没有夜灯亮度步进，因此不把 `BATH_BRIGHT` 或亮度加减用在这两档上。
 
 V1 `e7` 同时具备夜灯位和摇杆亮度。把 Home Assistant 亮度改成夜灯/照明两档会丢掉 `BATH_BRIGHT` 与 `BATH_BRIGHT_PLUS`/`MINUS`，所以 `e7` 保持原来的亮度路径，并继续创建 `switch.夜灯`。V1 `07` 有亮度、无夜灯，不受影响。
 

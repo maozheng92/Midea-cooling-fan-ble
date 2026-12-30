@@ -23,6 +23,7 @@ from .const import (
     CONF_IS_V2,
     CONF_PROTOCOL_ADDR,
     DOMAIN,
+    GATT_SETTLE_SECONDS,
 )
 from .capabilities import brightness_supported, get_fun_support
 from .protocol import (
@@ -89,8 +90,6 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             service_info = bluetooth.async_last_service_info(self.hass, self.address, connectable=True)
         if service_info is not None:
             self._async_on_advertisement(service_info, bluetooth.BluetoothChange.ADVERTISEMENT)
-        if self.is_v2 or (self.last_adv and self.last_adv.connect):
-            self.hass.async_create_task(self._async_try_gatt())
 
     async def async_stop(self) -> None:
         if self._unsub:
@@ -130,16 +129,30 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         merged["_model"] = parsed.device_model
         merged["_v2"] = parsed.is_v2
         self.async_set_updated_data(merged)
-        if not self.gatt_connected and (self.is_v2 or parsed.connect):
-            self.hass.async_create_task(self._async_try_gatt())
 
     async def async_send_cmd(self, key: str) -> None:
         if key not in CMD:
             raise ValueError(f"Unknown command {key}")
         async with self._cmd_lock:
-            if await self._async_gatt_write(CMD[key]):
+            # GATT writes are what actually move this device from Home Assistant,
+            # including through a Bluetooth proxy. Release the link afterwards so
+            # status advertisements resume for HA and the physical remote.
+            if await self._async_gatt_command(CMD[key]):
                 return
             await self._async_advertise_cmd(CMD[key])
+
+    async def _async_gatt_command(self, opcode: int) -> bool:
+        """Send one command over GATT, then release the link for advertisements."""
+        await self._async_try_gatt()
+        wrote = False
+        try:
+            wrote = await self._async_gatt_write(opcode)
+            if wrote and GATT_SETTLE_SECONDS > 0:
+                await asyncio.sleep(GATT_SETTLE_SECONDS)
+        finally:
+            if self.gatt_connected or self._client is not None:
+                await self._async_disconnect_gatt()
+        return wrote
 
     async def _async_advertise_cmd(self, opcode: int) -> None:
         is_v2 = self.is_v2
@@ -156,10 +169,16 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             end_frame = build_adv_payload_v1(end_payload, self.protocol_addr, random.randint(0, 15))
         try:
             await self._advertiser.advertise(manufacturer_id, frame, CMD_ADV_INTERVAL)
-            await self._advertiser.advertise(manufacturer_id, end_frame, CMD_ADV_INTERVAL)
         except AdvertiserError:
-            _LOGGER.exception("BLE command advertising failed")
+            _LOGGER.debug("BLE command advertising failed")
             raise
+        except Exception as err:  # noqa: BLE001
+            raise AdvertiserError("BLE command advertising failed") from err
+        try:
+            await self._advertiser.advertise(manufacturer_id, end_frame, CMD_ADV_INTERVAL)
+        except Exception as err:  # noqa: BLE001
+            # The toggle command is already on air; do not send it again over GATT.
+            _LOGGER.debug("BLE END advertisement failed after command was sent: %s", err)
 
     def _client_is_connected(self, client: Any) -> bool:
         if client is None:
@@ -269,7 +288,6 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         chars = self._gatt_characteristics_from_services(services) if services is not None else None
         if chars is None:
             await self._async_disconnect_gatt()
-            self.hass.async_create_task(self._async_try_gatt())
             return False
         self._apply_gatt_characteristics(chars)
         self.gatt_connected = True
@@ -288,8 +306,6 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._clear_gatt_state()
         self.async_update_listeners()
-        if self.is_v2 or (self.last_adv and self.last_adv.connect):
-            self.hass.async_create_task(self._async_try_gatt())
 
     def _clear_gatt_state(self) -> None:
         self._client = None
@@ -397,7 +413,6 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("GATT write failed: %s", err)
             await self._async_disconnect_gatt()
-            self.hass.async_create_task(self._async_try_gatt())
             return False
         return True
 
@@ -414,7 +429,6 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("GATT read failed: %s", err)
             await self._async_disconnect_gatt()
-            self.hass.async_create_task(self._async_try_gatt())
             return None
 
     async def _async_close_client(self, client: Any) -> None:
