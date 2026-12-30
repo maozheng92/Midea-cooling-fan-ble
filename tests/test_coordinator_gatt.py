@@ -598,7 +598,7 @@ async def test_second_gatt_command_reuses_held_connection(
         "custom_components.midea_coolbath.coordinator.GATT_SETTLE_SECONDS", 0
     )
     monkeypatch.setattr(
-        "custom_components.midea_coolbath.coordinator.GATT_HOLD_SECONDS", 2.0
+        "custom_components.midea_coolbath.coordinator.GATT_HOLD_SECONDS", 5.0
     )
     client = DiscoveredClient()
     bluetooth = sys.modules["homeassistant.components.bluetooth"]
@@ -661,3 +661,94 @@ async def test_held_gatt_connection_disconnects_after_idle(
     assert coordinator.gatt_connected is False
     assert coordinator._client is None
     assert client.is_connected is False
+
+    await coordinator.async_stop()
+
+
+@pytest.mark.asyncio
+async def test_gatt_reconnects_and_holds_after_remote_sync_window(
+    coordinator: CoolbathCoordinator, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(
+        "custom_components.midea_coolbath.coordinator.GATT_SETTLE_SECONDS", 0
+    )
+    monkeypatch.setattr(
+        "custom_components.midea_coolbath.coordinator.GATT_HOLD_SECONDS", 0.2
+    )
+    monkeypatch.setattr(
+        "custom_components.midea_coolbath.coordinator.GATT_REMOTE_SYNC_SECONDS", 0.05
+    )
+    client = DiscoveredClient()
+    bluetooth = sys.modules["homeassistant.components.bluetooth"]
+    connects = {"count": 0}
+    monkeypatch.setattr(bluetooth, "async_ble_device_from_address", lambda *args, **kwargs: object())
+
+    retry = types.ModuleType("bleak_retry_connector")
+
+    async def establish_connection(*_args, **_kwargs):
+        connects["count"] += 1
+        client.is_connected = True
+        return client
+
+    retry.establish_connection = establish_connection
+    retry.BleakClientWithServiceCache = object
+    monkeypatch.setitem(sys.modules, "bleak_retry_connector", retry)
+
+    await coordinator.async_send_cmd("BATH_LAMP")
+    assert coordinator.gatt_connected is True
+    assert connects["count"] == 1
+
+    await asyncio.sleep(0.25)
+    assert coordinator.gatt_connected is False
+
+    await asyncio.sleep(0.08)
+    assert coordinator.gatt_connected is True
+    assert client.is_connected is True
+    assert connects["count"] == 2
+
+    await coordinator.async_send_cmd("BATH_SWING")
+    assert connects["count"] == 2
+    assert len(client.writes) == 2
+
+    await coordinator.async_stop()
+
+
+@pytest.mark.asyncio
+async def test_gatt_command_during_remote_sync_window_reconnects(
+    coordinator: CoolbathCoordinator, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(
+        "custom_components.midea_coolbath.coordinator.GATT_SETTLE_SECONDS", 0
+    )
+    monkeypatch.setattr(
+        "custom_components.midea_coolbath.coordinator.GATT_HOLD_SECONDS", 0.05
+    )
+    monkeypatch.setattr(
+        "custom_components.midea_coolbath.coordinator.GATT_REMOTE_SYNC_SECONDS", 0.4
+    )
+    client = DiscoveredClient()
+    bluetooth = sys.modules["homeassistant.components.bluetooth"]
+    connects = {"count": 0}
+    monkeypatch.setattr(bluetooth, "async_ble_device_from_address", lambda *args, **kwargs: object())
+
+    retry = types.ModuleType("bleak_retry_connector")
+
+    async def establish_connection(*_args, **_kwargs):
+        connects["count"] += 1
+        client.is_connected = True
+        return client
+
+    retry.establish_connection = establish_connection
+    retry.BleakClientWithServiceCache = object
+    monkeypatch.setitem(sys.modules, "bleak_retry_connector", retry)
+
+    await coordinator.async_send_cmd("BATH_LAMP")
+    await asyncio.sleep(0.1)
+    assert coordinator.gatt_connected is False
+
+    await coordinator.async_send_cmd("BATH_SWING")
+    assert connects["count"] == 2
+    assert len(client.writes) == 2
+    assert coordinator.gatt_connected is True
+
+    await coordinator.async_stop()

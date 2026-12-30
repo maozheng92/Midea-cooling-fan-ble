@@ -16,7 +16,7 @@ Copy `custom_components/midea_coolbath` into your Home Assistant `custom_compone
 ## 蓝牙要求 / Bluetooth
 
 - 状态回读依赖 BLE 广播。V2 凉霸使用厂商 ID `0x06A8`。空闲时设备会重复发送相同状态包；集成按每一包刷新在线状态，避免长时间不操控后实体变为不可用。
-- 控制指令优先走 GATT（服务 UUID 前缀 `0000AAAA`）。写完后保持连接约 2 秒，连续操作不用每次重新连接。空闲后断开，设备恢复状态广播，Home Assistant 和实体遥控都能同步开关。若空闲后暂时找不到可连接设备，会先主动扫描再重试。
+- 控制指令优先走 GATT（服务 UUID 前缀 `0000AAAA`）。写完后保持连接约 5 秒，这期间再操作会复用同一条连接。5 秒没有新指令后断开约 2 秒，让设备恢复状态广播，实体遥控同步开关，然后再重新保持连接。若暂时找不到可连接设备，会先主动扫描再重试。
 - 只有 GATT 连不上时，才由本机蓝牙适配器发送加密广播命令帧 + END 帧。
 - ESPHome Bluetooth proxy 可以扫描和 GATT 连接，但通常不能替 HA 主机发射控制广播。广播回退需要支持 LE Advertising 的本地 BlueZ 适配器。
 

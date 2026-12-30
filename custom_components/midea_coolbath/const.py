@@ -61,9 +61,9 @@ CMD_ADV_INTERVAL = 0.6
 GATT_REDISCOVER_SECONDS = 8.0
 # After a GATT write, wait briefly for the device to apply the command.
 GATT_SETTLE_SECONDS = 0.4
-# Keep the GATT link open briefly after a command so the next control does
-# not pay another connect/discover delay. Disconnect afterwards so status
-# advertisements resume for Home Assistant and the physical remote.
-# Two seconds covers a rapid follow-up command and still lets the remote
-# catch a status packet soon after the last write.
-GATT_HOLD_SECONDS = 2.0
+# Keep the GATT link open after a command so the next control does not pay
+# another connect/discover delay. Five seconds covers repeated taps.
+GATT_HOLD_SECONDS = 5.0
+# After the idle hold ends, drop the link so status advertisements resume
+# for the physical remote, then reconnect and hold again.
+GATT_REMOTE_SYNC_SECONDS = 2.0

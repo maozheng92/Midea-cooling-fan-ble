@@ -25,6 +25,7 @@ from .const import (
     DOMAIN,
     GATT_HOLD_SECONDS,
     GATT_REDISCOVER_SECONDS,
+    GATT_REMOTE_SYNC_SECONDS,
     GATT_SETTLE_SECONDS,
 )
 from .capabilities import brightness_supported, get_fun_support
@@ -165,9 +166,9 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._cmd_lock:
             self._cancel_gatt_hold()
             # GATT writes are what actually move this device from Home Assistant,
-            # including through a Bluetooth proxy. Keep the link briefly so the
-            # next command is not delayed by another connect, then disconnect so
-            # status advertisements resume for HA and the physical remote.
+            # including through a Bluetooth proxy. Keep the link for a few
+            # seconds so the next command can reuse it. After idle, disconnect
+            # long enough for the physical remote to sync, then hold again.
             if await self._async_gatt_command(CMD[key]):
                 return
             await self._async_advertise_cmd(CMD[key])
@@ -190,14 +191,25 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_gatt_hold(self) -> None:
         try:
-            await asyncio.sleep(GATT_HOLD_SECONDS)
-            async with self._cmd_lock:
-                await self._async_disconnect_gatt()
+            while GATT_HOLD_SECONDS > 0:
+                await asyncio.sleep(GATT_HOLD_SECONDS)
+                async with self._cmd_lock:
+                    await self._async_disconnect_gatt()
+                if GATT_REMOTE_SYNC_SECONDS > 0:
+                    await asyncio.sleep(GATT_REMOTE_SYNC_SECONDS)
+                async with self._cmd_lock:
+                    try:
+                        await self._async_try_gatt()
+                    except asyncio.CancelledError:
+                        await self._async_disconnect_gatt()
+                        raise
+                    if not (self.gatt_connected or self._client is not None):
+                        return
         except asyncio.CancelledError:
             return
 
     async def _async_gatt_command(self, opcode: int) -> bool:
-        """Send one command over GATT and keep the link briefly for the next command."""
+        """Send one command over GATT and keep the link for the next command."""
         await self._async_try_gatt()
         wrote = False
         try:
