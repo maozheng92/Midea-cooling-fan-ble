@@ -23,7 +23,9 @@ from .const import (
     CONF_IS_V2,
     CONF_PROTOCOL_ADDR,
     DOMAIN,
+    GATT_HOLD_SECONDS,
     GATT_REDISCOVER_SECONDS,
+    GATT_REMOTE_SYNC_SECONDS,
     GATT_SETTLE_SECONDS,
 )
 from .capabilities import brightness_supported, get_fun_support
@@ -70,6 +72,7 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._cmd_lock = asyncio.Lock()
         self._gatt_lock = asyncio.Lock()
         self._gatt_connecting = False
+        self._gatt_hold_task: asyncio.Task[None] | None = None
         self.data = {}
 
     @property
@@ -111,6 +114,7 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._unsub:
             self._unsub()
             self._unsub = None
+        self._cancel_gatt_hold()
         await self._async_disconnect_gatt()
 
     @property
@@ -160,15 +164,52 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if key not in CMD:
             raise ValueError(f"Unknown command {key}")
         async with self._cmd_lock:
+            self._cancel_gatt_hold()
             # GATT writes are what actually move this device from Home Assistant,
-            # including through a Bluetooth proxy. Release the link afterwards so
-            # status advertisements resume for HA and the physical remote.
+            # including through a Bluetooth proxy. Keep the link for a few
+            # seconds so the next command can reuse it. After idle, disconnect
+            # long enough for the physical remote to sync, then hold again.
             if await self._async_gatt_command(CMD[key]):
                 return
             await self._async_advertise_cmd(CMD[key])
 
+    def _cancel_gatt_hold(self) -> None:
+        task = self._gatt_hold_task
+        self._gatt_hold_task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    def _schedule_gatt_hold(self) -> None:
+        self._cancel_gatt_hold()
+        if GATT_HOLD_SECONDS <= 0:
+            return
+        create_task = getattr(self.hass, "async_create_task", None)
+        if create_task is not None:
+            self._gatt_hold_task = create_task(self._async_gatt_hold())
+        else:
+            self._gatt_hold_task = asyncio.get_running_loop().create_task(self._async_gatt_hold())
+
+    async def _async_gatt_hold(self) -> None:
+        try:
+            while GATT_HOLD_SECONDS > 0:
+                await asyncio.sleep(GATT_HOLD_SECONDS)
+                async with self._cmd_lock:
+                    await self._async_disconnect_gatt()
+                if GATT_REMOTE_SYNC_SECONDS > 0:
+                    await asyncio.sleep(GATT_REMOTE_SYNC_SECONDS)
+                async with self._cmd_lock:
+                    try:
+                        await self._async_try_gatt()
+                    except asyncio.CancelledError:
+                        await self._async_disconnect_gatt()
+                        raise
+                    if not (self.gatt_connected or self._client is not None):
+                        return
+        except asyncio.CancelledError:
+            return
+
     async def _async_gatt_command(self, opcode: int) -> bool:
-        """Send one command over GATT, then release the link for advertisements."""
+        """Send one command over GATT and keep the link for the next command."""
         await self._async_try_gatt()
         wrote = False
         try:
@@ -176,7 +217,12 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if wrote and GATT_SETTLE_SECONDS > 0:
                 await asyncio.sleep(GATT_SETTLE_SECONDS)
         finally:
-            if self.gatt_connected or self._client is not None:
+            if wrote and (self.gatt_connected or self._client is not None):
+                if GATT_HOLD_SECONDS > 0:
+                    self._schedule_gatt_hold()
+                else:
+                    await self._async_disconnect_gatt()
+            elif self.gatt_connected or self._client is not None:
                 await self._async_disconnect_gatt()
         return wrote
 
