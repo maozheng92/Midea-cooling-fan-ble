@@ -332,11 +332,16 @@ async def test_try_gatt_binds_write_uuid_from_discovered_services(
     assert coordinator._notify_uuid == NOTIFY_UUID
     assert client.notify_started is True
 
+    monkeypatch.setattr(
+        "custom_components.midea_coolbath.coordinator.GATT_SETTLE_SECONDS", 0
+    )
     await coordinator.async_send_cmd("BATH_LAMP")
-    coordinator._async_advertise_cmd.assert_awaited()
-    assert client.writes == []
+    assert len(client.writes) == 1
+    assert client.writes[0][0] == WRITE_UUID
+    coordinator._async_advertise_cmd.assert_not_awaited()
     assert coordinator.gatt_connected is False
     assert coordinator._client is None
+    assert client.is_connected is False
 
 
 @pytest.mark.asyncio
@@ -425,12 +430,9 @@ async def test_advertisement_does_not_open_gatt(coordinator: CoolbathCoordinator
 
 
 @pytest.mark.asyncio
-async def test_gatt_fallback_writes_then_disconnects(
+async def test_gatt_command_writes_then_disconnects(
     coordinator: CoolbathCoordinator, monkeypatch: pytest.MonkeyPatch
 ):
-    coordinator._async_advertise_cmd = AsyncMock(  # type: ignore[method-assign]
-        side_effect=AdvertiserError("no advertiser")
-    )
     monkeypatch.setattr(
         "custom_components.midea_coolbath.coordinator.GATT_SETTLE_SECONDS", 0
     )
@@ -451,6 +453,7 @@ async def test_gatt_fallback_writes_then_disconnects(
 
     assert len(client.writes) == 1
     assert client.writes[0][0] == WRITE_UUID
+    coordinator._async_advertise_cmd.assert_not_awaited()
     assert coordinator.gatt_connected is False
     assert coordinator._client is None
     assert client.is_connected is False
@@ -471,9 +474,9 @@ async def test_end_advertisement_failure_does_not_resend_over_gatt(
             raise RuntimeError("END frame failed")
 
     coordinator._advertiser.advertise = advertise  # type: ignore[method-assign]
-    coordinator._async_gatt_fallback_cmd = AsyncMock()  # type: ignore[method-assign]
+    coordinator._async_gatt_command = AsyncMock(return_value=False)  # type: ignore[method-assign]
 
     await coordinator.async_send_cmd("BATH_LAMP")
 
     assert len(calls) == 2
-    coordinator._async_gatt_fallback_cmd.assert_not_awaited()
+    coordinator._async_gatt_command.assert_awaited()

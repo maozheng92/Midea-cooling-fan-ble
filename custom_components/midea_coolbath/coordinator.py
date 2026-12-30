@@ -134,19 +134,15 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if key not in CMD:
             raise ValueError(f"Unknown command {key}")
         async with self._cmd_lock:
-            # Keep the device advertising. A held GATT link stops the status
-            # broadcasts that the physical remote uses to sync its switches.
-            if self.gatt_connected or self._client is not None:
-                await self._async_disconnect_gatt()
-            try:
-                await self._async_advertise_cmd(CMD[key])
+            # GATT writes are what actually move this device from Home Assistant,
+            # including through a Bluetooth proxy. Release the link afterwards so
+            # status advertisements resume for HA and the physical remote.
+            if await self._async_gatt_command(CMD[key]):
                 return
-            except AdvertiserError as err:
-                _LOGGER.debug("BLE command advertising unavailable, falling back to GATT: %s", err)
-            await self._async_gatt_fallback_cmd(CMD[key])
+            await self._async_advertise_cmd(CMD[key])
 
-    async def _async_gatt_fallback_cmd(self, opcode: int) -> None:
-        """Send one command over GATT, then release the link for the remote."""
+    async def _async_gatt_command(self, opcode: int) -> bool:
+        """Send one command over GATT, then release the link for advertisements."""
         await self._async_try_gatt()
         wrote = False
         try:
@@ -154,9 +150,9 @@ class CoolbathCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if wrote and GATT_SETTLE_SECONDS > 0:
                 await asyncio.sleep(GATT_SETTLE_SECONDS)
         finally:
-            await self._async_disconnect_gatt()
-        if not wrote:
-            raise AdvertiserError("BLE command advertising failed and GATT fallback was unavailable")
+            if self.gatt_connected or self._client is not None:
+                await self._async_disconnect_gatt()
+        return wrote
 
     async def _async_advertise_cmd(self, opcode: int) -> None:
         is_v2 = self.is_v2
