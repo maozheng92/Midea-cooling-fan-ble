@@ -64,4 +64,6 @@ GATT_SETTLE_SECONDS = 0.4
 # Keep the GATT link open briefly after a command so the next control does
 # not pay another connect/discover delay. Disconnect afterwards so status
 # advertisements resume for Home Assistant and the physical remote.
-GATT_HOLD_SECONDS = 8.0
+# Two seconds covers a rapid follow-up command and still lets the remote
+# catch a status packet soon after the last write.
+GATT_HOLD_SECONDS = 2.0

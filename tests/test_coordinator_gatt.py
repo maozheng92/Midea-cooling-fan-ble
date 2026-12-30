@@ -598,7 +598,7 @@ async def test_second_gatt_command_reuses_held_connection(
         "custom_components.midea_coolbath.coordinator.GATT_SETTLE_SECONDS", 0
     )
     monkeypatch.setattr(
-        "custom_components.midea_coolbath.coordinator.GATT_HOLD_SECONDS", 8.0
+        "custom_components.midea_coolbath.coordinator.GATT_HOLD_SECONDS", 2.0
     )
     client = DiscoveredClient()
     bluetooth = sys.modules["homeassistant.components.bluetooth"]
